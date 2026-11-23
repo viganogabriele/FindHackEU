@@ -772,22 +772,43 @@ export async function POST(request: Request) {
     let notificationsSent = false;
 
     if (newHackathons.length > 0 && !insertionError && !testMode) {
-      console.log(
-        `Sending notifications for ${newHackathons.length} new hackathons...`,
+      const notifiers: Array<{ platform: string; send: () => Promise<void> }> =
+        [];
+
+      if (process.env.DISCORD_WEBHOOK_URL) {
+        notifiers.push({
+          platform: "Discord",
+          send: () => new DiscordBot().notifyNewHackathons(newHackathons),
+        });
+      }
+      if (process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHANNEL_ID) {
+        notifiers.push({
+          platform: "Telegram",
+          send: () => new TelegramBot().notifyNewHackathons(newHackathons),
+        });
+      }
+      if (
+        process.env.TWITTER_API_KEY &&
+        process.env.TWITTER_API_SECRET &&
+        process.env.TWITTER_ACCESS_TOKEN &&
+        process.env.TWITTER_ACCESS_TOKEN_SECRET
+      ) {
+        notifiers.push({
+          platform: "Twitter",
+          send: () => new TwitterBot().notifyNewHackathons(newHackathons),
+        });
+      }
+
+      if (notifiers.length === 0) {
+        console.log("No notification bots configured");
+      }
+      const notifications = await Promise.allSettled(
+        notifiers.map(async ({ send }) => send()),
       );
-
-      const discordBot = new DiscordBot();
-      const telegramBot = new TelegramBot();
-
-      const notifications = await Promise.allSettled([
-        discordBot.notifyNewHackathons(newHackathons),
-        telegramBot.notifyNewHackathons(newHackathons),
-        (async () => new TwitterBot().notifyNewHackathons(newHackathons))(),
-      ]);
 
       notifications.forEach((result, index) => {
         if (result.status === "rejected") {
-          const platform = ["Discord", "Telegram", "Twitter"][index];
+          const { platform } = notifiers[index];
 
           console.error(`${platform} notification failed:`, result.reason);
 
@@ -796,7 +817,7 @@ export async function POST(request: Request) {
       });
 
       // Mark as notified if at least one notification succeeded.
-      if (notificationErrors.length < 3) {
+      if (notifications.some((result) => result.status === "fulfilled")) {
         try {
           const { error } = await supabaseAdmin
             .from("hackathons")
