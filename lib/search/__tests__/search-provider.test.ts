@@ -54,6 +54,17 @@ describe("search providers", () => {
     ]);
   });
 
+  it("reports retryable SerpAPI failure without its credential-bearing URL", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 429 })),
+    );
+
+    await expect(
+      new SerpApiSearchProvider("private-test-key").search("q", 3),
+    ).rejects.toThrow(/^SerpAPI search HTTP 429 for "q"$/);
+  });
+
   it("SerperSearchProvider maps organic.{title,link,snippet}", async () => {
     vi.stubGlobal(
       "fetch",

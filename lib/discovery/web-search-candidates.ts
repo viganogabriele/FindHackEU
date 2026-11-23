@@ -275,13 +275,18 @@ export function generateQueries(
   return queries;
 }
 
-export interface DiscoverCandidatesOptions {
+export function getScheduledDiscoveryQueries(now: Date = new Date()): string[] {
+  const batchSize = 3;
+  const allQueries = generateQueries(Infinity, DEFAULT_COUNTRIES, now);
+  const utcDay = Math.floor(now.getTime() / 86_400_000);
+  const batch = utcDay % Math.ceil(allQueries.length / batchSize);
+  const start = batch * batchSize;
+  return allQueries.slice(start, start + batchSize);
+}
+
+export type DiscoveryRunOptions = {
   providers: SearchProvider[];
-  maxQueries: number;
   resultsPerQuery: number;
-  /** Normalized URLs already known (existing hackathons + candidates) - skipped without spending a fetch. */
-  knownUrls: Set<string>;
-  countries?: string[];
   /**
    * Persistent cross-run query-budget tracker (issue #18). Optional so
    * existing/new unit tests don't need to touch the real filesystem - omit
@@ -291,7 +296,10 @@ export interface DiscoverCandidatesOptions {
    * skipped rather than silently truncating.
    */
   budget?: QueryBudget;
-}
+} & (
+  | { queries: string[]; maxQueries?: never; countries?: never }
+  | { queries?: never; maxQueries: number; countries?: string[] }
+);
 
 export interface DiscoverCandidatesStats {
   queriesRun: number;
@@ -328,20 +336,13 @@ export interface DiscoverCandidatesStats {
  * app/api/update/route.ts.
  */
 export async function discoverWebCandidates(
-  options: DiscoverCandidatesOptions,
+  options: DiscoveryRunOptions & { knownUrls: Set<string> },
 ): Promise<{
   candidates: CandidateInsert[];
   stats: DiscoverCandidatesStats;
   queries: string[];
 }> {
-  const {
-    providers,
-    maxQueries,
-    resultsPerQuery,
-    knownUrls,
-    countries,
-    budget,
-  } = options;
+  const { providers, resultsPerQuery, knownUrls, budget } = options;
 
   const stats: DiscoverCandidatesStats = {
     queriesRun: 0,
@@ -367,7 +368,10 @@ export async function discoverWebCandidates(
     );
   }
 
-  const queries = generateQueries(maxQueries, countries);
+  const queries =
+    options.maxQueries === undefined
+      ? options.queries
+      : generateQueries(options.maxQueries, options.countries);
   const candidates: CandidateInsert[] = [];
   const knownNormalizedUrls = new Set(
     Array.from(knownUrls, (knownUrl) => normalizeUrl(knownUrl)),
@@ -408,7 +412,7 @@ export async function discoverWebCandidates(
       continue;
     }
 
-    for (const result of searchOutcome.results) {
+    for (const result of searchOutcome.results.slice(0, resultsPerQuery)) {
       stats.resultsSeen++;
       const normalizedResultUrl = normalizeUrl(result.url);
 

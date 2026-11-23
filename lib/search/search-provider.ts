@@ -73,7 +73,16 @@ export class SerpApiSearchProvider implements SearchProvider {
       `https://serpapi.com/search.json?${params.toString()}`,
       {},
       { retries: 0 },
-    );
+    ).catch((error: unknown) => {
+      // The HTTP helper can include the full request URL in its error.
+      const message = error instanceof Error ? error.message : String(error);
+      const status = message.match(/retryable HTTP status (\d{3})$/)?.[1];
+      throw new Error(
+        status
+          ? `SerpAPI search HTTP ${status} for "${query}"`
+          : `SerpAPI request failed for "${query}"`,
+      );
+    });
 
     if (!response.ok) {
       throw new Error(`SerpAPI search HTTP ${response.status} for "${query}"`);

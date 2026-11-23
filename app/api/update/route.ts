@@ -102,7 +102,7 @@ export async function POST(request: Request) {
     // never creates one either. This only guards against back-to-back
     // *manual* triggers (trigger-update.mjs, the dev button, a direct
     // curl) hammering the same external hosts twice in quick succession;
-    // the daily cron (.github/workflows/update.yml) runs hours apart, so
+    // the daily cron (vercel.json) runs hours apart, so
     // it never trips this in normal operation.
     // ---------------------------------------------------------
     const cooldown = await checkUpdateCooldown(supabaseAdmin);

@@ -7,11 +7,17 @@ name: Auto Update Hackathons
 # deployment directly, so there is no APP_URL indirection and no CRON_SECRET
 # round trip.
 #
-# Kept as a manual escape hatch - `gh workflow run update.yml`, or the Run
-# workflow button - for triggering a run on demand without waiting for the
-# daily cron.
+# Manual trigger for either daily job.
 on:
   workflow_dispatch:
+    inputs:
+      job:
+        description: Pipeline to run
+        type: choice
+        default: update
+        options:
+          - update
+          - discover
 
 jobs:
   update-hackathons:
@@ -21,24 +27,33 @@ jobs:
       APP_URL: ${{ vars.APP_URL }}
 
     steps:
-      - name: Trigger update endpoint
+      - name: Trigger selected pipeline
         id: update
+        env:
+          PIPELINE: ${{ inputs.job }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          echo "🚀 Triggering update endpoint..."
-
           if [ -z "$APP_URL" ]; then
             echo "Repository variable APP_URL is not configured"
             exit 1
           fi
 
-          response=$(curl -s -w "%{http_code}" -o response.json \
-            --max-time 300 \
-            --retry 3 \
-            --retry-delay 5 \
-            -X POST \
-            "${APP_URL%/}/api/update" \
-            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
-            -H "Content-Type: application/json")
+          if [ -z "$CRON_SECRET" ]; then
+            echo "Repository secret CRON_SECRET is not configured"
+            exit 1
+          fi
+
+          case "$PIPELINE" in
+            update|discover) ;;
+            *) echo "Unknown pipeline"; exit 1 ;;
+          esac
+
+          # A failed response can still follow successful writes. Keep the
+          # original response instead of retrying into the update cooldown.
+          response=$(curl --silent --show-error --write-out "%{http_code}" \
+            --output response.json --max-time 310 \
+            "${APP_URL%/}/api/$PIPELINE" \
+            -H "Authorization: Bearer $CRON_SECRET")
 
           echo "📊 HTTP Status: $response"
 

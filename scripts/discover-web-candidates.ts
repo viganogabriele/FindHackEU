@@ -5,11 +5,7 @@
  * as `pending` rows - never directly into `hackathons`. A human reviews
  * each one at /admin before it becomes a real, published event.
  *
- * This is a manually-triggered, opt-in script (like scripts/trigger-update.mjs),
- * not part of the daily cron - search API quota is limited (see
- * lib/search/search-provider.ts) and results need review either way, so
- * there is no benefit to running this automatically and unattended.
- *
+ * Manual entry point with a persistent local query budget.
  * Usage:
  *   npx tsx scripts/discover-web-candidates.ts                    # default: 10 queries, 5 results each
  *   npx tsx scripts/discover-web-candidates.ts --max-queries=20
@@ -27,13 +23,10 @@ function parseIntArg(name: string, fallback: number): number {
 }
 
 async function main() {
-  const { supabaseAdmin } = await import("../lib/supabase");
-  const { fetchAllRows } = await import("../lib/services/fetch-all-rows");
-  const { normalizeUrl } = await import("../lib/dedup/url-normalizer");
+  const { collectWebCandidates } =
+    await import("../lib/services/collect-web-candidates");
   const { buildSearchProviderChain } =
     await import("../lib/search/search-provider");
-  const { discoverWebCandidates } =
-    await import("../lib/discovery/web-search-candidates");
   const { isAutoPublishEligible } =
     await import("../lib/discovery/web-search-candidates");
   const { promoteCandidate } =
@@ -57,37 +50,6 @@ async function main() {
     `Using search providers (fallback order): ${providers.map((p) => p.name).join(" -> ")}`,
   );
 
-  // Build the "already known" URL set from both real hackathons and
-  // previously-discovered candidates, so re-running this script doesn't
-  // keep re-suggesting the same page and doesn't waste search-result
-  // fetches re-extracting evidence for a URL already sitting in the
-  // review queue.
-  interface UrlRow {
-    url: string;
-  }
-
-  const existingHackathons = await fetchAllRows<UrlRow>((from, to) =>
-    supabaseAdmin
-      .from("hackathons")
-      .select("url")
-      .order("url", { ascending: true })
-      .range(from, to),
-  );
-  const existingCandidates = await fetchAllRows<UrlRow>((from, to) =>
-    supabaseAdmin
-      .from("hackathon_candidates")
-      .select("url")
-      .order("url", { ascending: true })
-      .range(from, to),
-  );
-
-  const knownUrls = new Set([
-    ...existingHackathons.map((r) => normalizeUrl(r.url)),
-    ...existingCandidates.map((r) => normalizeUrl(r.url)),
-  ]);
-
-  console.log(`${knownUrls.size} URL(s) already known, will be skipped.`);
-
   // Persistent, file-backed daily query budget (issue #18) - shared across
   // separate invocations of this script on the same UTC day, unlike the
   // in-memory knownUrls skip-list above.
@@ -98,11 +60,10 @@ async function main() {
     } remaining today before this run.`,
   );
 
-  const { candidates, stats, queries } = await discoverWebCandidates({
+  const { inserted, stats, queries } = await collectWebCandidates({
     providers,
     maxQueries,
     resultsPerQuery,
-    knownUrls,
     budget,
   });
 
@@ -143,40 +104,16 @@ async function main() {
     console.warn(`Query errors:\n${stats.queryErrors.join("\n")}`);
   }
 
-  if (candidates.length === 0) {
-    console.log("No new candidates found.");
-    return;
-  }
-
-  const { data: insertedData, error } = await supabaseAdmin
-    .from("hackathon_candidates")
-    // @ts-expect-error - Supabase generated types may not include insert shape
-    .upsert(candidates, { onConflict: "url,query", ignoreDuplicates: true })
-    .select(
-      "id, source, extraction_method, has_conflict, country_code, date_start",
-    );
-
-  if (error) {
-    console.error("Failed to insert candidates:", error);
+  if (stats.queriesRun > 0 && stats.queryErrors.length === stats.queriesRun) {
     process.exitCode = 1;
+  }
+
+  if (inserted.length === 0) {
+    console.log("No new candidates inserted.");
     return;
   }
 
-  console.log(
-    `Inserted up to ${candidates.length} new candidate(s) (duplicates on ` +
-      `url+query silently skipped).`,
-  );
-
-  const insertedCandidates =
-    (insertedData as Array<{
-      id: string;
-      source: string;
-      extraction_method: "jsonld-event" | "og-meta" | "text-fallback";
-      has_conflict: boolean;
-      country_code: string | null;
-      date_start: string | null;
-    }> | null) ?? [];
-  const trustedCandidates = insertedCandidates.filter(isAutoPublishEligible);
+  const trustedCandidates = inserted.filter(isAutoPublishEligible);
 
   const promotionResults = await Promise.all(
     trustedCandidates.map((candidate) => promoteCandidate(candidate.id)),
@@ -190,7 +127,7 @@ async function main() {
 
   console.log(
     `Auto-published ${promoted} trusted JSON-LD candidate(s); ` +
-      `${insertedCandidates.length - trustedCandidates.length} new candidate(s) ` +
+      `${inserted.length - promoted} new candidate(s) ` +
       `remain in review at /admin.`,
   );
   if (promotionErrors.length > 0) {

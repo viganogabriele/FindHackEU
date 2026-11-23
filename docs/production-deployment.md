@@ -186,7 +186,7 @@ each is independently gated in the code, not an all-or-nothing bundle.
 | `LUMA_MAX_PAGES_PER_SLUG`     | 5                                                                     | Luma pagination depth per category slug. Relevant to the Hobby-tier duration concern above — lowering this reduces `/api/update`'s runtime. |
 | `MIN_UPDATE_INTERVAL_MINUTES` | 5                                                                     | Minimum cooldown between `/api/update` runs; `0` disables it. The daily cron fires hours apart and is unaffected in normal operation.       |
 
-### Optional — web-search discovery (`scripts/discover-web-candidates.ts` only, not the main cron pipeline)
+### Optional — web-search discovery
 
 | Variable          | Where to get it                              | Notes                              |
 | ----------------- | -------------------------------------------- | ---------------------------------- |
@@ -194,9 +194,12 @@ each is independently gated in the code, not an all-or-nothing bundle.
 | `SERPAPI_API_KEY` | [serpapi.com](https://serpapi.com) free tier | Tried second.                      |
 | `SERPER_API_KEY`  | [serper.dev](https://serper.dev) free tier   | Tried third.                       |
 
-At least one of the three is needed only if you intend to run the
-web-search candidate discovery script; none are required for the core
-scraping pipeline or the public site.
+Set at least one of these keys on Vercel Production and redeploy to enable
+the daily `/api/discover` cron, scheduled at 08:00 UTC. It rotates through
+up to three queries and processes up to two results per query. Check the
+Vercel runtime logs for the inserted candidate count and any provider
+errors, and review queued candidates in `/admin`. The provider scrapers
+run separately at 06:00 UTC and use their own source endpoints.
 
 | Variable                       | Default if unset                                                           | Notes                                                                                                                                                                     |
 | ------------------------------ | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

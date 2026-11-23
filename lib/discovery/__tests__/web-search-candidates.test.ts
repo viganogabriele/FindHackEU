@@ -4,6 +4,7 @@ import {
   discoverWebCandidates,
   generateQueries,
   getAutoPublishBlockers,
+  getScheduledDiscoveryQueries,
   isAutoPublishEligible,
   matchesAutoPublishBlockerFilter,
   parseAutoPublishBlockerCodes,
@@ -93,6 +94,26 @@ describe("generateQueries", () => {
       "hackathon site:ethz.ch",
       "hackathon site:epfl.ch",
     ]);
+  });
+});
+
+describe("getScheduledDiscoveryQueries", () => {
+  it("rotates through all templates in bounded batches that stay stable within a UTC day", () => {
+    const now = Date.UTC(2026, 1, 1);
+    const expected = generateQueries(Infinity, undefined, new Date(now));
+    const seen = new Set<string>();
+
+    for (let day = 0; day < Math.ceil(expected.length / 3); day++) {
+      const midnight = now + day * 86_400_000;
+      const queries = getScheduledDiscoveryQueries(new Date(midnight));
+      expect(queries.length).toBeLessThanOrEqual(3);
+      expect(queries).toEqual(
+        getScheduledDiscoveryQueries(new Date(midnight + 86_399_999)),
+      );
+      queries.forEach((query) => seen.add(query));
+    }
+
+    expect(seen).toEqual(new Set(expected));
   });
 });
 
