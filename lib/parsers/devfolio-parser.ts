@@ -35,7 +35,19 @@ interface DevfolioHackathon {
   city?: string | null;
   country?: string | null;
   location?: string | null;
+  /** IANA zone, always set in practice ("Asia/Calcutta"). */
+  timezone?: string | null;
 }
+
+// "Asia/" zones of countries that lib/european-countries.ts includes.
+const EUROPEAN_ASIA_TIMEZONES = new Set([
+  "Asia/Nicosia",
+  "Asia/Famagusta",
+  "Asia/Istanbul",
+  "Asia/Tbilisi",
+  "Asia/Yerevan",
+  "Asia/Baku",
+]);
 
 interface DevfolioApiResponse {
   result: DevfolioHackathon[];
@@ -245,6 +257,26 @@ export class DevfolioParser extends BaseParser {
           );
           return null;
         }
+      }
+
+      // Organizers often publish an in-person event before setting its
+      // address. The timezone still tells where it is: every such event seen
+      // live on 2026-12-22 was "Asia/Calcutta", and all of them were
+      // published on the site as European.
+      if (
+        !item.country &&
+        !item.is_online &&
+        item.timezone &&
+        /^(Africa|America|Antarctica|Asia|Australia|Indian|Pacific)\//.test(
+          item.timezone,
+        ) &&
+        !EUROPEAN_ASIA_TIMEZONES.has(item.timezone)
+      ) {
+        stats.droppedByCountry++;
+        console.log(
+          `Dropping Devfolio event "${item.name}": in person, no country, timezone ${item.timezone} is not European.`,
+        );
+        return null;
       }
 
       const city = europeanCountries.normalizeCity(item.city ?? undefined);

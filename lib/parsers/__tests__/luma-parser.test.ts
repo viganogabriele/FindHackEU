@@ -30,38 +30,21 @@ interface MockLumaEvent {
     region?: string;
   };
   location_type?: string;
+  coordinate?: { latitude: number; longitude: number };
+  geo_address_visibility?: string;
 }
 
-function buildLumaResponse(
-  events: MockLumaEvent[],
-  opts: { has_more?: boolean; next_cursor?: string } = {},
-) {
-  return {
-    entries: events.map((event) => ({ event })),
-    has_more: opts.has_more ?? false,
-    next_cursor: opts.next_cursor,
-  };
+function buildLumaResponse(events: MockLumaEvent[]) {
+  return { entries: events.map((event) => ({ event })), has_more: false };
 }
 
-/**
- * Stubs global fetch so each Luma slug ("tech" | "ai" | "crypto") gets the
- * page of events named for it in `eventsBySlug` (an omitted slug gets an
- * empty page). Returns the underlying vi.fn so callers can assert on the
- * requested URLs (used by the pagination test).
- */
-function mockFetchPerSlug(
-  eventsBySlug: Record<string, MockLumaEvent[]>,
-  opts: { has_more?: boolean; next_cursor?: string } = {},
-) {
-  const fetchMock = vi.fn(async (input: string | URL | Request) => {
-    const url = new URL(input.toString());
-    const slug = url.searchParams.get("slug") ?? "";
-    const events = eventsBySlug[slug] ?? [];
-
+/** Stubs global fetch so every Luma search returns `events`. */
+function mockSearch(events: MockLumaEvent[]) {
+  const fetchMock = vi.fn(async () => {
     return {
       ok: true,
       status: 200,
-      json: async () => buildLumaResponse(events, opts),
+      json: async () => buildLumaResponse(events),
       text: async () => "",
     } as Response;
   });
@@ -89,17 +72,15 @@ describe("LumaParser", () => {
 
   // Case 1: a future Swiss event resolves country to CH.
   it("resolves a future Swiss event's geography to country CH", async () => {
-    mockFetchPerSlug({
-      tech: [
-        {
-          name: "Zurich Builders Hackathon",
-          start_at: FUTURE,
-          end_at: FUTURE,
-          url: "zurich-builders-hackathon",
-          geo_address_info: { city: "Zurich", country_code: "ch" },
-        },
-      ],
-    });
+    mockSearch([
+      {
+        name: "Zurich Builders Hackathon",
+        start_at: FUTURE,
+        end_at: FUTURE,
+        url: "zurich-builders-hackathon",
+        geo_address_info: { city: "Zurich", country_code: "ch" },
+      },
+    ]);
 
     const results = (await new LumaParser().parse()).hackathons;
 
@@ -114,17 +95,15 @@ describe("LumaParser", () => {
   // practice) maps directly to this project's enum rather than being
   // inferred from resolved city/country.
   it("maps Luma's explicit location_type 'offline' to 'physical'", async () => {
-    mockFetchPerSlug({
-      tech: [
-        {
-          name: "Explicit Offline Hackathon",
-          start_at: FUTURE,
-          url: "explicit-offline-hackathon",
-          geo_address_info: { city: "Zurich", country_code: "ch" },
-          location_type: "offline",
-        },
-      ],
-    });
+    mockSearch([
+      {
+        name: "Explicit Offline Hackathon",
+        start_at: FUTURE,
+        url: "explicit-offline-hackathon",
+        geo_address_info: { city: "Zurich", country_code: "ch" },
+        location_type: "offline",
+      },
+    ]);
 
     const results = (await new LumaParser().parse()).hackathons;
 
@@ -137,16 +116,14 @@ describe("LumaParser", () => {
   // luma-parser.ts's mapLocationType doc comment) - a defensive mapping,
   // not a guess.
   it("maps Luma's explicit location_type 'online' to 'online'", async () => {
-    mockFetchPerSlug({
-      tech: [
-        {
-          name: "Explicit Online Hackathon",
-          start_at: FUTURE,
-          url: "explicit-online-hackathon",
-          location_type: "online",
-        },
-      ],
-    });
+    mockSearch([
+      {
+        name: "Explicit Online Hackathon",
+        start_at: FUTURE,
+        url: "explicit-online-hackathon",
+        location_type: "online",
+      },
+    ]);
 
     const results = (await new LumaParser().parse()).hackathons;
 
@@ -155,17 +132,15 @@ describe("LumaParser", () => {
   });
 
   it("does not infer physical location from an unknown location_type", async () => {
-    mockFetchPerSlug({
-      tech: [
-        {
-          name: "Future Location Hackathon",
-          start_at: FUTURE,
-          url: "future-location-hackathon",
-          location_type: "remote",
-          geo_address_info: { city: "Berlin", country_code: "DE" },
-        },
-      ],
-    });
+    mockSearch([
+      {
+        name: "Future Location Hackathon",
+        start_at: FUTURE,
+        url: "future-location-hackathon",
+        location_type: "remote",
+        geo_address_info: { city: "Berlin", country_code: "DE" },
+      },
+    ]);
 
     const results = (await new LumaParser().parse()).hackathons;
 
@@ -177,15 +152,13 @@ describe("LumaParser", () => {
   // fall back to "tbd" - never guessed as "online" without an explicit
   // signal.
   it("defaults location_type to 'tbd' when Luma gives no location signal at all", async () => {
-    mockFetchPerSlug({
-      tech: [
-        {
-          name: "No Location Signal Hackathon",
-          start_at: FUTURE,
-          url: "no-location-signal-hackathon",
-        },
-      ],
-    });
+    mockSearch([
+      {
+        name: "No Location Signal Hackathon",
+        start_at: FUTURE,
+        url: "no-location-signal-hackathon",
+      },
+    ]);
 
     const results = (await new LumaParser().parse()).hackathons;
 
@@ -205,18 +178,16 @@ describe("LumaParser", () => {
   // silently dropped by the old English-only regex chain; it is now
   // correctly accepted.
   it("classifies a French-titled hackathon with no English keywords as a hackathon", async () => {
-    mockFetchPerSlug({
-      tech: [
-        {
-          name: "Concours de programmation pour développeurs",
-          start_at: FUTURE,
-          url: "concours-dev-paris",
-          description:
-            "Une compétition de développement logiciel à Paris, ouverte à tous les développeurs.",
-          geo_address_info: { city: "Paris", country_code: "fr" },
-        },
-      ],
-    });
+    mockSearch([
+      {
+        name: "Concours de programmation pour développeurs",
+        start_at: FUTURE,
+        url: "concours-dev-paris",
+        description:
+          "Une compétition de développement logiciel à Paris, ouverte à tous les développeurs.",
+        geo_address_info: { city: "Paris", country_code: "fr" },
+      },
+    ]);
 
     const results = (await new LumaParser().parse()).hackathons;
 
@@ -224,98 +195,118 @@ describe("LumaParser", () => {
     expect(results[0].name).toBe("Concours de programmation pour développeurs");
   });
 
-  // Case 3: pagination.
-  //
-  // Updated after issue #3's fix landed (maxPagesPerSlug is no longer
-  // hard-coded to 1): the parser now follows Luma's has_more/next_cursor
-  // pagination. Each slug's second page here reports has_more: false so
-  // the loop terminates after exactly 2 pages, matching real behavior
-  // without needing to advance the fake clock past LumaParser's
-  // inter-page delay (see fetchEventsForSlug's `pageDelayMs`).
-  it("follows Luma's pagination and fetches a second page when has_more is true", async () => {
-    const fetchMock = vi.fn(async (input: string | URL | Request) => {
-      const url = new URL(input.toString());
-      const slug = url.searchParams.get("slug") ?? "";
-      const cursor = url.searchParams.get("pagination_cursor");
+  // Case 3: Luma returns at most 50 matches and never says it left any out,
+  // so a full page of hackathons has to be split into smaller areas.
+  describe("area splitting", () => {
+    // 80 hackathons spread west to east, served 50 at a time.
+    const crowd: MockLumaEvent[] = Array.from({ length: 80 }, (_, i) => ({
+      name: `Hackathon ${"abcdefghij"[i % 10].repeat(12)} ${i}`,
+      start_at: new Date(Date.parse(FUTURE) + i * 86_400_000).toISOString(),
+      url: `crowd-${i}`,
+      coordinate: { latitude: 50, longitude: -10 + i * 0.5 },
+    }));
 
-      if (slug !== "tech") {
+    function mockMap(events: MockLumaEvent[]) {
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        const params = new URL(input.toString()).searchParams;
+        const west = Number(params.get("west"));
+        const east = Number(params.get("east"));
+        const inside = events.filter(
+          ({ coordinate }) =>
+            coordinate!.longitude >= west && coordinate!.longitude <= east,
+        );
+
         return {
           ok: true,
           status: 200,
-          json: async () => buildLumaResponse([]),
+          json: async () => buildLumaResponse(inside.slice(0, 50)),
           text: async () => "",
         } as Response;
-      }
+      });
 
-      if (!cursor) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () =>
-            buildLumaResponse(
-              [
-                {
-                  name: "Winter Robotics Hackathon",
-                  start_at: FUTURE,
-                  url: "winter-robotics-hackathon",
-                },
-              ],
-              { has_more: true, next_cursor: "cursor-page-2" },
-            ),
-          text: async () => "",
-        } as Response;
-      }
+      vi.stubGlobal("fetch", fetchMock);
+      return fetchMock;
+    }
 
-      return {
-        ok: true,
-        status: 200,
-        json: async () =>
-          buildLumaResponse([
-            {
-              name: "Autumn Sailing Buildathon",
-              start_at: FUTURE,
-              url: "autumn-sailing-buildathon",
-            },
-          ]),
-        text: async () => "",
-      } as Response;
+    async function run() {
+      const pending = new LumaParser().parse();
+      await vi.runAllTimersAsync();
+      return pending;
+    }
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
     });
 
-    vi.stubGlobal("fetch", fetchMock);
+    it("finds every hackathon beyond the first full page", async () => {
+      const fetchMock = mockMap(crowd);
+      const result = await run();
 
-    const pendingParse = new LumaParser().parse();
-    // Let the inter-page delay (`pageDelayMs`) elapse under the fake clock
-    // so the second-page request actually fires before we await the result.
-    await vi.advanceTimersByTimeAsync(1000);
-    const results = (await pendingParse).hackathons;
+      expect(result.hackathons).toHaveLength(80);
+      expect(result.status).toBe("ok");
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(1);
+    });
 
-    const techCalls = fetchMock.mock.calls.filter(
-      ([input]) =>
-        new URL(input.toString()).searchParams.get("slug") === "tech",
-    );
-    expect(techCalls).toHaveLength(2);
-    expect(
-      new URL(techCalls[1][0].toString()).searchParams.get("pagination_cursor"),
-    ).toBe("cursor-page-2");
+    it("does not split a full page that is mostly unrelated events", async () => {
+      const fetchMock = mockMap(
+        crowd.map((event, i) =>
+          i < 5 ? event : { ...event, name: `Networking dinner ${i}` },
+        ),
+      );
+      const result = await run();
 
-    expect(results.map((h) => h.name).sort()).toEqual([
-      "Autumn Sailing Buildathon",
-      "Winter Robotics Hackathon",
+      expect(result.hackathons).toHaveLength(5);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("stops at the request limit and reports the run as partial", async () => {
+      vi.stubEnv("LUMA_MAX_REQUESTS", "1");
+      const fetchMock = mockMap(crowd);
+      const result = await run();
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(result.hackathons).toHaveLength(50);
+      expect(result.status).toBe("partial");
+      expect(result.success).toBe(true);
+      expect(result.errors[0]).toContain("1-request limit");
+    });
+  });
+
+  it("uses Luma's coordinates only when the address is public", async () => {
+    const coordinate = { latitude: 47.37, longitude: 8.54 };
+    mockSearch([
+      {
+        name: "Open Address Hackathon",
+        start_at: FUTURE,
+        url: "open-address",
+        coordinate,
+        geo_address_visibility: "public",
+      },
+      {
+        name: "Guests Only Buildathon",
+        start_at: FUTURE,
+        url: "hidden-address",
+        coordinate,
+        geo_address_visibility: "guests-only",
+      },
     ]);
+
+    const results = (await new LumaParser().parse()).hackathons;
+
+    expect(results[0]).toMatchObject(coordinate);
+    expect(results[1].latitude).toBeUndefined();
   });
 
   // Case 4: date + timezone handling.
   it("parses a Z-suffixed UTC start/end timestamp into equivalent Date objects", async () => {
-    mockFetchPerSlug({
-      tech: [
-        {
-          name: "Timezone Aware Hackathon",
-          start_at: FUTURE,
-          end_at: "2025-07-02T18:00:00.000Z",
-          url: "timezone-aware-hackathon",
-        },
-      ],
-    });
+    mockSearch([
+      {
+        name: "Timezone Aware Hackathon",
+        start_at: FUTURE,
+        end_at: "2025-07-02T18:00:00.000Z",
+        url: "timezone-aware-hackathon",
+      },
+    ]);
 
     const results = (await new LumaParser().parse()).hackathons;
 
@@ -332,16 +323,14 @@ describe("LumaParser", () => {
   // undetermined, so a known city with no explicit country/region resolves
   // correctly with `location_confidence: "low"`.
   it("resolves a known city with no country data via the known-city fallback", async () => {
-    mockFetchPerSlug({
-      tech: [
-        {
-          name: "Berlin Builders Hackathon",
-          start_at: FUTURE,
-          url: "berlin-builders-hackathon",
-          geo_address_info: { city: "Berlin" },
-        },
-      ],
-    });
+    mockSearch([
+      {
+        name: "Berlin Builders Hackathon",
+        start_at: FUTURE,
+        url: "berlin-builders-hackathon",
+        geo_address_info: { city: "Berlin" },
+      },
+    ]);
 
     const results = (await new LumaParser().parse()).hackathons;
 
@@ -352,14 +341,14 @@ describe("LumaParser", () => {
   });
 
   // Case 7 (Luma-level half): duplicate events collapse to one.
-  it("deduplicates an identical event returned for more than one slug", async () => {
+  it("deduplicates an identical event returned twice", async () => {
     const event: MockLumaEvent = {
       name: "Cross-Slug Hackathon",
       start_at: FUTURE,
       url: "cross-slug-hackathon",
     };
 
-    mockFetchPerSlug({ tech: [event], ai: [event] });
+    mockSearch([event, event]);
 
     const results = (await new LumaParser().parse()).hackathons;
 
@@ -368,15 +357,13 @@ describe("LumaParser", () => {
 
   // Case 8: past events are filtered out.
   it("filters out an event whose start date is already in the past", async () => {
-    mockFetchPerSlug({
-      tech: [
-        {
-          name: "Already Started Hackathon",
-          start_at: PAST,
-          url: "already-started",
-        },
-      ],
-    });
+    mockSearch([
+      {
+        name: "Already Started Hackathon",
+        start_at: PAST,
+        url: "already-started",
+      },
+    ]);
 
     const results = (await new LumaParser().parse()).hackathons;
 
@@ -393,7 +380,7 @@ describe("LumaParser", () => {
   // retries a failing attempt with real setTimeout-based backoff before
   // giving up. Under the fake clock these tests use, that backoff never
   // elapses on its own, so we start the parse, advance the fake clock past
-  // every retry/backoff window for all 3 slugs, then await the result -
+  // every retry/backoff window, then await the result -
   // same pattern as the pagination test above.
   it("reports status 'failed' (not a thrown error, not a silent empty success) when every request rejects", async () => {
     vi.stubGlobal(
@@ -412,7 +399,7 @@ describe("LumaParser", () => {
     expect(result.errors.length).toBeGreaterThan(0);
   });
 
-  it("reports status 'failed' when Luma responds with a non-OK HTTP status on every slug", async () => {
+  it("reports status 'failed' when Luma responds with a non-OK HTTP status ", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(
@@ -437,15 +424,13 @@ describe("LumaParser", () => {
 
   // Case 10: false positives (post-event announcements) are rejected.
   it("rejects an award-ceremony announcement even though its title contains 'hackathon'", async () => {
-    mockFetchPerSlug({
-      tech: [
-        {
-          name: "AI Hackathon Winners Celebration",
-          start_at: FUTURE,
-          url: "winners-celebration",
-        },
-      ],
-    });
+    mockSearch([
+      {
+        name: "AI Hackathon Winners Celebration",
+        start_at: FUTURE,
+        url: "winners-celebration",
+      },
+    ]);
 
     const results = (await new LumaParser().parse()).hackathons;
 
@@ -459,16 +444,14 @@ describe("LumaParser", () => {
   // instead of being recognized and dropped. See
   // europeanCountries.classifyCountryCode().
   it("drops an event whose source geography is an explicit non-European country", async () => {
-    mockFetchPerSlug({
-      tech: [
-        {
-          name: "San Francisco AI Hackathon",
-          start_at: FUTURE,
-          url: "sf-hackathon",
-          geo_address_info: { city: "San Francisco", country_code: "US" },
-        },
-      ],
-    });
+    mockSearch([
+      {
+        name: "San Francisco AI Hackathon",
+        start_at: FUTURE,
+        url: "sf-hackathon",
+        geo_address_info: { city: "San Francisco", country_code: "US" },
+      },
+    ]);
 
     const results = (await new LumaParser().parse()).hackathons;
 
@@ -479,36 +462,34 @@ describe("LumaParser", () => {
   // reject points (classifier, date window, country) rather than only
   // console.log/warn.
   it("reports structured dropped counts for classifier, date-window, and country rejections", async () => {
-    mockFetchPerSlug({
-      tech: [
-        // Rejected by the classifier (no hackathon-y keywords at all).
-        {
-          name: "Just A Regular Meetup",
-          start_at: FUTURE,
-          url: "regular-meetup",
-        },
-        // Rejected for being outside the configured future-date window.
-        {
-          name: "Far Future Hackathon",
-          start_at: "2030-01-01T00:00:00.000Z",
-          url: "far-future-hackathon",
-        },
-        // Rejected as an explicit non-European country.
-        {
-          name: "San Francisco AI Hackathon",
-          start_at: FUTURE,
-          url: "sf-hackathon-2",
-          geo_address_info: { city: "San Francisco", country_code: "US" },
-        },
-        // Accepted, so the counts above aren't just "everything dropped".
-        {
-          name: "Zurich Builders Hackathon",
-          start_at: FUTURE,
-          url: "zurich-builders-hackathon-2",
-          geo_address_info: { city: "Zurich", country_code: "ch" },
-        },
-      ],
-    });
+    mockSearch([
+      // Rejected by the classifier (no hackathon-y keywords at all).
+      {
+        name: "Just A Regular Meetup",
+        start_at: FUTURE,
+        url: "regular-meetup",
+      },
+      // Rejected for being outside the configured future-date window.
+      {
+        name: "Far Future Hackathon",
+        start_at: "2030-01-01T00:00:00.000Z",
+        url: "far-future-hackathon",
+      },
+      // Rejected as an explicit non-European country.
+      {
+        name: "San Francisco AI Hackathon",
+        start_at: FUTURE,
+        url: "sf-hackathon-2",
+        geo_address_info: { city: "San Francisco", country_code: "US" },
+      },
+      // Accepted, so the counts above aren't just "everything dropped".
+      {
+        name: "Zurich Builders Hackathon",
+        start_at: FUTURE,
+        url: "zurich-builders-hackathon-2",
+        geo_address_info: { city: "Zurich", country_code: "ch" },
+      },
+    ]);
 
     const result = await new LumaParser().parse();
 
@@ -524,20 +505,18 @@ describe("LumaParser", () => {
   // geo.country_code ("US") could be silently overwritten by an unrelated
   // European-sounding `region` string before the check ever saw it.
   it("drops an event with explicit country_code US even when region says a European country", async () => {
-    mockFetchPerSlug({
-      tech: [
-        {
-          name: "US Hackathon With Confusing Region",
-          start_at: FUTURE,
-          url: "us-confusing-region",
-          geo_address_info: {
-            city: "Paris",
-            country_code: "US",
-            region: "France",
-          },
+    mockSearch([
+      {
+        name: "US Hackathon With Confusing Region",
+        start_at: FUTURE,
+        url: "us-confusing-region",
+        geo_address_info: {
+          city: "Paris",
+          country_code: "US",
+          region: "France",
         },
-      ],
-    });
+      },
+    ]);
 
     const results = (await new LumaParser().parse()).hackathons;
 
@@ -551,78 +530,18 @@ describe("LumaParser", () => {
   // (e.g. "NY") could cause a false "non-European" drop of a genuinely
   // European event.
   it("does not drop a European event just because `region` looks like a 2-letter code", async () => {
-    mockFetchPerSlug({
-      tech: [
-        {
-          name: "Zurich Builders Hackathon",
-          start_at: FUTURE,
-          url: "zurich-ny-region-text",
-          geo_address_info: { city: "Zurich", region: "NY" },
-        },
-      ],
-    });
+    mockSearch([
+      {
+        name: "Zurich Builders Hackathon",
+        start_at: FUTURE,
+        url: "zurich-ny-region-text",
+        geo_address_info: { city: "Zurich", region: "NY" },
+      },
+    ]);
 
     const results = (await new LumaParser().parse()).hackathons;
 
     expect(results).toHaveLength(1);
     expect(results[0].country_code).toBe("CH");
-  });
-
-  // Regression test requested explicitly in code review: pagination
-  // truncating at the page cap while Luma still reports more results
-  // (has_more: true) used to leave `status` as "ok" - indistinguishable
-  // from a fully complete run. It must degrade to "partial" (never
-  // "failed", since real data was still fetched) instead.
-  it("degrades status to 'partial' when pagination truncates with more data available", async () => {
-    const originalEnv = process.env.LUMA_MAX_PAGES_PER_SLUG;
-    process.env.LUMA_MAX_PAGES_PER_SLUG = "1";
-
-    try {
-      mockFetchPerSlug(
-        {
-          tech: [
-            {
-              name: "Some Hackathon",
-              start_at: FUTURE,
-              url: "truncation-test",
-            },
-          ],
-        },
-        { has_more: true, next_cursor: "next-page-cursor" },
-      );
-
-      const result = await new LumaParser().parse();
-
-      expect(result.status).not.toBe("ok");
-      expect(result.status).toBe("partial");
-      expect(result.success).toBe(true);
-      expect(result.hackathons).toHaveLength(1);
-    } finally {
-      process.env.LUMA_MAX_PAGES_PER_SLUG = originalEnv;
-    }
-  });
-
-  it("degrades status to 'partial' when has_more is true but no next cursor is supplied", async () => {
-    mockFetchPerSlug(
-      {
-        tech: [
-          {
-            name: "Cursorless Pagination Hackathon",
-            start_at: FUTURE,
-            url: "cursorless-pagination",
-          },
-        ],
-      },
-      { has_more: true },
-    );
-
-    const result = await new LumaParser().parse();
-
-    expect(result.hackathons).toHaveLength(1);
-    expect(result.status).toBe("partial");
-    expect(result.success).toBe(true);
-    expect(result.errors).toContainEqual(
-      expect.stringContaining("has_more: true but no next_cursor"),
-    );
   });
 });

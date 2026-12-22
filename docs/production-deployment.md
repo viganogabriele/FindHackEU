@@ -122,7 +122,7 @@ this doc defers entirely to [`docs/admin-auth-setup.md`](./admin-auth-setup.md)
      constraint and is the straightforward fix if the project ever needs
      it).
    - Reduce `app/api/update`'s actual runtime so it fits under Hobby's real
-     cap (e.g. reduce `LUMA_MAX_PAGES_PER_SLUG`, or otherwise trim the
+     cap (e.g. reduce `LUMA_MAX_REQUESTS`, or otherwise trim the
      pipeline's work per invocation) and lower `maxDuration` in
      `vercel.json` to match — this is an application-code change, out of
      scope for this doc, and should be tracked as its own issue if needed.
@@ -180,11 +180,11 @@ each is independently gated in the code, not an all-or-nothing bundle.
 
 ### Optional — discovery pipeline tuning
 
-| Variable                      | Default if unset                                                      | Notes                                                                                                                                       |
-| ----------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MAX_FUTURE_DAYS`             | `180` (per `.env.example` comment / `lib/config/discovery-config.ts`) | How far into the future a discovered event may start before being excluded.                                                                 |
-| `LUMA_MAX_PAGES_PER_SLUG`     | 5                                                                     | Luma pagination depth per category slug. Relevant to the Hobby-tier duration concern above — lowering this reduces `/api/update`'s runtime. |
-| `MIN_UPDATE_INTERVAL_MINUTES` | 5                                                                     | Minimum cooldown between `/api/update` runs; `0` disables it. The daily cron fires hours apart and is unaffected in normal operation.       |
+| Variable                      | Default if unset                         | Notes                                                                                                                                 |
+| ----------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `MAX_FUTURE_DAYS`             | `365` (`lib/config/discovery-config.ts`) | How far into the future a discovered event may start before being excluded.                                                           |
+| `LUMA_MAX_REQUESTS`           | 40                                       | Maximum number of Luma searches per run (a normal run uses about 27). Relevant to the Hobby-tier duration concern above.              |
+| `MIN_UPDATE_INTERVAL_MINUTES` | 5                                        | Minimum cooldown between `/api/update` runs; `0` disables it. The daily cron fires hours apart and is unaffected in normal operation. |
 
 ### Optional — web-search discovery
 

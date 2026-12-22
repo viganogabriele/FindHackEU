@@ -1,5 +1,7 @@
 import {
   strongHackathonPatterns,
+  hackNamePatterns,
+  figurativeHackPatterns,
   strongExclusionPatterns,
   competitionPatterns,
   technicalPatterns,
@@ -39,6 +41,7 @@ import {
 
 const STRONG_EXCLUSION_SCORE = -100;
 const STRONG_HACKATHON_SCORE = 100;
+const HACK_NAME_SCORE = 60;
 const COMPETITION_SIGNAL_SCORE = 30;
 const TECHNICAL_SIGNAL_SCORE = 20;
 const SECONDARY_SIGNAL_SCORE = 15;
@@ -163,6 +166,20 @@ export function classifyHackathon(
     };
   }
 
+  const literalTitle = figurativeHackPatterns.reduce(
+    (title, pattern) => title.replace(pattern, " "),
+    normalizedTitle,
+  );
+
+  if (hackNamePatterns.some((pattern) => pattern.test(literalTitle))) {
+    return {
+      isHackathon: true,
+      score: HACK_NAME_SCORE,
+      decision: "accepted",
+      reason: 'The title names the event a "hack" (e.g. "Hack the Gap").',
+    };
+  }
+
   // -----------------------------------------------------------------
   // 3. Weighted signals.
   // -----------------------------------------------------------------
@@ -204,7 +221,10 @@ export function classifyHackathon(
     ? `Score ${score} from: ${reasons.join(", ")}.`
     : `Score ${score}: no recognized hackathon signals found.`;
 
-  if (score >= AUTO_PUBLISH_THRESHOLD) {
+  // "AI" plus two words like "build"/"prototype" reaches the threshold on its
+  // own, which published product demos and talks ("Watch AI Agents Build an
+  // App, Live"). Without any contest wording that stays borderline.
+  if (score >= AUTO_PUBLISH_THRESHOLD && hasCompetitionSignal) {
     return {
       isHackathon: true,
       score,

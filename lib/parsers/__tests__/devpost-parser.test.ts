@@ -110,6 +110,34 @@ describe("DevpostParser", () => {
     expect(result.hackathons[0].topics).toContain("AI");
   });
 
+  it.each([
+    ["Nov 11, 2026 - Jan 11, 2027", "2026-11-11", "2027-01-11"],
+    ["Dec 30 - Jan 02, 2027", "2026-12-30", "2027-01-02"],
+    ["Dec 20 - 27, 2026", "2026-12-20", "2026-12-27"],
+    ["Oct 10, 2026", "2026-10-10", "2026-10-10"],
+  ])("parses the submission period %s", async (period, start, end) => {
+    mockFetch([
+      [
+        {
+          id: 1,
+          title: "Winter Hackathon",
+          url: "https://winter.devpost.com/",
+          submission_period_dates: period,
+          open_state: "open",
+          themes: [],
+          displayed_location: { icon: "globe", location: "Online" },
+        },
+      ],
+    ]);
+
+    const pendingParse = new DevpostParser().parse();
+    await vi.runAllTimersAsync();
+    const [hackathon] = (await pendingParse).hackathons;
+
+    expect(hackathon.date_start.toISOString().slice(0, 10)).toBe(start);
+    expect(hackathon.date_end?.toISOString().slice(0, 10)).toBe(end);
+  });
+
   it("captures Devpost's source thumbnail URL and makes it absolute", async () => {
     mockFetch([
       [

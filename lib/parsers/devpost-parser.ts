@@ -239,19 +239,23 @@ export class DevpostParser extends BaseParser {
     const match = value
       .trim()
       .match(
-        /^([A-Za-z]{3,9})\s+(\d{1,2})(?:\s*[-–]\s*([A-Za-z]{3,9})?\s*(\d{1,2}))?,?\s+(\d{4})$/,
+        /^([A-Za-z]{3,9})\s+(\d{1,2})(?:,\s*(\d{4}))?(?:\s*[-–]\s*([A-Za-z]{3,9})?\s*(\d{1,2}))?,?\s+(\d{4})$/,
       );
     if (!match) throw new Error(`Unparseable Devpost date range: ${value}`);
 
     const startMonth = MONTHS[match[1].slice(0, 3).toLowerCase()];
-    const endMonth = MONTHS[(match[3] ?? match[1]).slice(0, 3).toLowerCase()];
+    const endMonth = MONTHS[(match[4] ?? match[1]).slice(0, 3).toLowerCase()];
     const startDay = Number(match[2]);
-    const endDay = Number(match[4] ?? match[2]);
-    const endYear = Number(match[5]);
-    // The printed year applies to the end date; a range that crosses a
-    // calendar-year boundary (e.g. "Dec 30 - Jan 02, 2027") has a start
-    // date in the *previous* year, not the printed one.
-    const startYear = startMonth > endMonth ? endYear - 1 : endYear;
+    const endDay = Number(match[5] ?? match[2]);
+    const endYear = Number(match[6]);
+    // Devpost prints both years when a range crosses New Year ("Nov 11, 2026
+    // - Jan 11, 2027"). When only one is printed it belongs to the end date,
+    // so an earlier start month means the previous year.
+    const startYear = match[3]
+      ? Number(match[3])
+      : startMonth > endMonth
+        ? endYear - 1
+        : endYear;
     const start = new Date(Date.UTC(startYear, startMonth, startDay));
     const end = new Date(Date.UTC(endYear, endMonth, endDay, 23, 59, 59, 999));
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
