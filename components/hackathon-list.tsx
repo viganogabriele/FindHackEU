@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+import { groupHackathons, limitSections } from "@/lib/hackathon-sections";
 import { useTranslation } from "@/contexts/translation-context";
 import {
   Card,
@@ -23,6 +25,9 @@ interface HackathonListProps {
   loading: boolean;
   filteredHackathons?: Hackathon[];
 }
+
+/** Past events alone are over a thousand cards, far too many to mount. */
+const PAGE_SIZE = 48;
 
 /**
  * The public site's own card - a thin wrapper around the shared
@@ -90,12 +95,30 @@ export default function HackathonList({
   loading,
   filteredHackathons,
 }: HackathonListProps) {
-  const { t } = useTranslation();
-  const { filters } = useFilters();
+  const { t, locale } = useTranslation();
+  const { filters, clearFilters } = useFilters();
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  const [now] = useState(() => new Date());
   const currentHackathons =
     filteredHackathons ?? (filters.status === "upcoming" ? upcoming : past);
 
-  // formatDate is provided by the translation context (formatDateRange)
+  const sections = limitSections(
+    groupHackathons(currentHackathons, {
+      separateStarted: filters.status === "upcoming" && filters.sort === "asc",
+      now,
+    }),
+    limit,
+  );
+  const hiddenCount = currentHackathons.length - limit;
+  const monthFormat = new Intl.DateTimeFormat(
+    locale === "en" ? "en-GB" : locale,
+    { month: "long", year: "numeric" },
+  );
+  const sectionTitle = (key: string) => {
+    if (key === "now" || key === "open") return t(`section.${key}`);
+    const [year, month] = key.split("-").map(Number);
+    return monthFormat.format(new Date(year, month - 1, 1));
+  };
 
   if (loading) {
     return (
@@ -166,18 +189,46 @@ export default function HackathonList({
       </div>
 
       {currentHackathons.length === 0 ? (
-        <div className="py-8 text-center text-muted-foreground">
+        <div className="flex flex-col items-center gap-4 rounded-lg border border-dashed px-4 py-16 text-center text-muted-foreground">
           <p>{t("noResults.message")}</p>
+          <Button variant="outline" onClick={clearFilters}>
+            {t("filters.clearAll")}
+          </Button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-          {currentHackathons.map((hackathon) => (
-            <PublicHackathonCard
-              key={hackathon.id}
-              hackathon={hackathon}
-              status={filters.status}
-            />
+        <div className="space-y-10">
+          {sections.map((section) => (
+            <section
+              key={section.key}
+              aria-labelledby={`section-${section.key}`}
+            >
+              <h3
+                id={`section-${section.key}`}
+                className="mb-4 text-lg font-semibold first-letter:uppercase"
+              >
+                {sectionTitle(section.key)}
+              </h3>
+              <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+                {section.hackathons.map((hackathon) => (
+                  <PublicHackathonCard
+                    key={hackathon.id}
+                    hackathon={hackathon}
+                    status={filters.status}
+                  />
+                ))}
+              </div>
+            </section>
           ))}
+          {hiddenCount > 0 && (
+            <div className="flex justify-center">
+              <Button
+                variant="outline"
+                onClick={() => setLimit(limit + PAGE_SIZE)}
+              >
+                {t("list.showMore", { count: hiddenCount })}
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Hackathon } from "@/types/hackathon";
+import { initialFilters } from "@/contexts/filter-context";
 import { filterAndSortHackathons } from "@/lib/filter-hackathons";
 
 const baseHackathon = {
@@ -26,7 +27,7 @@ describe("filterAndSortHackathons", () => {
       status: "upcoming" as const,
       sort: "asc" as const,
       includeNonEnglish: false,
-      includeOnline: true,
+      format: "all" as const,
       showBookmarked: false,
     };
 
@@ -54,7 +55,7 @@ describe("filterAndSortHackathons", () => {
       status: "upcoming" as const,
       sort: "asc" as const,
       includeNonEnglish: false,
-      includeOnline: true,
+      format: "all" as const,
       showBookmarked: false,
     };
 
@@ -82,7 +83,7 @@ describe("filterAndSortHackathons", () => {
       status: "upcoming" as const,
       sort: "asc" as const,
       includeNonEnglish: false,
-      includeOnline: true,
+      format: "all" as const,
       showBookmarked: true,
     };
 
@@ -110,7 +111,7 @@ describe("filterAndSortHackathons", () => {
       status: "upcoming" as const,
       sort: "asc" as const,
       includeNonEnglish: false,
-      includeOnline: true,
+      format: "all" as const,
       showBookmarked: false,
     };
 
@@ -119,7 +120,7 @@ describe("filterAndSortHackathons", () => {
     ).toEqual([baseHackathon, onlineHackathon]);
   });
 
-  it("hides online events when includeOnline is false", () => {
+  it("hides online events when only in-person events are wanted", () => {
     const onlineHackathon = {
       ...baseHackathon,
       id: "2",
@@ -136,7 +137,7 @@ describe("filterAndSortHackathons", () => {
       status: "upcoming" as const,
       sort: "asc" as const,
       includeNonEnglish: false,
-      includeOnline: false,
+      format: "in-person" as const,
       showBookmarked: false,
     };
 
@@ -161,7 +162,7 @@ describe("filterAndSortHackathons", () => {
       status: "upcoming" as const,
       sort: "asc" as const,
       includeNonEnglish: true,
-      includeOnline: true,
+      format: "all" as const,
       showBookmarked: false,
     };
 
@@ -185,7 +186,7 @@ describe("filterAndSortHackathons", () => {
       status: "upcoming" as const,
       sort: "asc" as const,
       includeNonEnglish: false,
-      includeOnline: true,
+      format: "all" as const,
       showBookmarked: false,
     });
 
@@ -259,5 +260,51 @@ describe("filterAndSortHackathons", () => {
         ),
       ).toEqual([]);
     });
+  });
+
+  describe("search", () => {
+    const search = (text: string, hackathon = baseHackathon, locale = "en") =>
+      filterAndSortHackathons(
+        [hackathon],
+        { ...initialFilters, search: text },
+        locale,
+      ).length === 1;
+
+    it("matches city, country and topic, not only the name", () => {
+      const hackathon = {
+        ...baseHackathon,
+        name: "Winter Sprint",
+        city: "München",
+      };
+      expect(search("munchen", hackathon)).toBe(true);
+      expect(search("germany", hackathon)).toBe(true);
+      expect(search("Germania", hackathon, "it")).toBe(true);
+      expect(search("ai germany", hackathon)).toBe(true);
+      expect(search("ai france", hackathon)).toBe(false);
+    });
+
+    it("does not match the middle of a country name", () => {
+      const spanish = {
+        ...baseHackathon,
+        name: "Hack the Gap",
+        city: "Sevilla",
+        country_code: "ES",
+        topics: [],
+      };
+      expect(search("ai", spanish)).toBe(false);
+      expect(search("spa", spanish)).toBe(true);
+    });
+  });
+
+  it("counts a hybrid event as both in person and online", () => {
+    const hybrid = {
+      ...baseHackathon,
+      location_type: "hybrid",
+    } as Hackathon;
+    for (const format of ["in-person", "online"] as const) {
+      expect(
+        filterAndSortHackathons([hybrid], { ...initialFilters, format }, "en"),
+      ).toHaveLength(1);
+    }
   });
 });

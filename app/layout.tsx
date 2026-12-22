@@ -30,7 +30,7 @@ export const metadata: Metadata = {
     default: "FindHackEU - Discover European Hackathons",
   },
   description:
-    "Comprehensive list of hackathons happening across Europe. Real-time updates, advanced filtering, and notifications via Discord, Telegram, and Twitter.",
+    "Comprehensive list of hackathons happening across Europe. Updated daily, with search by city, country, topic and date.",
   keywords: [
     "hackathons",
     "europe",
@@ -60,7 +60,7 @@ export const metadata: Metadata = {
     url: SITE_URL,
     title: "FindHackEU - Discover European Hackathons",
     description:
-      "Comprehensive list of hackathons happening across Europe. Real-time updates, advanced filtering, and notifications.",
+      "Comprehensive list of hackathons happening across Europe. Updated daily, with search by city, country, topic and date.",
     siteName: "FindHackEU",
     images: [
       {

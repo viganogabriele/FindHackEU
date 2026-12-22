@@ -6,6 +6,9 @@ import type { HackathonTopic } from "@/lib/constants/topics";
 import type { RadiusFilter } from "@/lib/location-filter";
 import { EVENT_TYPES, type EventType } from "@/lib/event-type";
 
+/** Hybrid events belong to both sides, unannounced ones to "in-person". */
+export type EventFormat = "all" | "in-person" | "online";
+
 export interface FilterState {
   search: string;
   locations: string[];
@@ -22,10 +25,7 @@ export interface FilterState {
   // toggle was off), so hiding results by default on an unreliable signal
   // was more confusing than helpful. It's an opt-out filter now, not opt-in.
   includeNonEnglish: boolean;
-  // Whether to include hackathons whose location_type is "online". Defaults
-  // to true so this filter doesn't hide anything that was previously always
-  // shown - it's an opt-out, not an opt-in.
-  includeOnline: boolean;
+  format: EventFormat;
   showBookmarked: boolean;
 }
 
@@ -41,7 +41,7 @@ export interface FilterContextType {
 
 const FilterContext = createContext<FilterContextType | undefined>(undefined);
 
-const initialFilters: FilterState = {
+export const initialFilters: FilterState = {
   search: "",
   locations: [],
   radius: null,
@@ -56,7 +56,7 @@ const initialFilters: FilterState = {
   status: "upcoming",
   sort: "asc",
   includeNonEnglish: true,
-  includeOnline: true,
+  format: "all",
   showBookmarked: false,
 };
 
@@ -64,6 +64,10 @@ export function retainAvailableLocations(
   selectedLocations: string[],
   availableLocations: string[],
 ) {
+  // Past events are only downloaded when asked for, so "no options" means
+  // "not known yet" and must not throw the visitor's selection away.
+  if (availableLocations.length === 0) return selectedLocations;
+
   const available = new Set(availableLocations);
   return selectedLocations.filter((location) => available.has(location));
 }

@@ -22,6 +22,8 @@ export interface RadiusFilter {
   latitude: number;
   longitude: number;
   radiusKm: number;
+  /** The visitor's own position, which must not end up in a shareable link. */
+  fromDevice?: boolean;
 }
 
 export const DEFAULT_RADIUS_KM = 25;
