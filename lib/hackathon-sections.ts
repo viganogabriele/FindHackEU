@@ -67,8 +67,16 @@ export function limitSections(
  * The database recomputes "upcoming" once a day, so an event that ended this
  * morning is still delivered as upcoming until tomorrow. Without an end date
  * an event counts until the end of its first day.
+ *
+ * An end at exactly midnight UTC is a date without a time (a promoted or
+ * hand-edited event), so it lasts through that whole day.
  */
 export function hasEnded(hackathon: Hackathon, now: Date): boolean {
-  if (hackathon.date_end) return new Date(hackathon.date_end) < now;
+  if (hackathon.date_end) {
+    const end = new Date(hackathon.date_end);
+    const dayMs = 86_400_000;
+    if (end.getTime() % dayMs === 0) end.setTime(end.getTime() + dayMs);
+    return end < now;
+  }
   return new Date(hackathon.date_start) < startOfToday(now);
 }

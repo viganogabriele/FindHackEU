@@ -67,10 +67,13 @@ async function fetchByStatus(
 export default function Home() {
   const [upcoming, setUpcoming] = useState<Hackathon[] | null>(null);
   const [past, setPast] = useState<Hackathon[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Per list: a failed download of past events must not hide the upcoming ones.
+  const [errors, setErrors] = useState<
+    Partial<Record<"upcoming" | "past", string>>
+  >({});
 
   const load = useCallback(async (status: "upcoming" | "past") => {
-    setError(null);
+    setErrors((previous) => ({ ...previous, [status]: undefined }));
     try {
       if (status === "past") {
         setPast(await fetchByStatus("past"));
@@ -93,7 +96,8 @@ export default function Home() {
       );
     } catch (err) {
       console.error("Error fetching hackathons:", err);
-      setError(err instanceof Error ? err.message : "Unknown error");
+      const message = err instanceof Error ? err.message : "Unknown error";
+      setErrors((previous) => ({ ...previous, [status]: message }));
     }
   }, []);
 
@@ -128,7 +132,7 @@ export default function Home() {
       <HomeContent
         upcoming={upcoming}
         past={past}
-        error={error}
+        errors={errors}
         load={load}
         uniqueUpcomingLocations={uniqueUpcomingLocations}
         uniquePastLocations={uniquePastLocations}
@@ -141,7 +145,7 @@ export default function Home() {
 function HomeContent({
   upcoming,
   past,
-  error,
+  errors,
   load,
   uniqueUpcomingLocations,
   uniquePastLocations,
@@ -150,7 +154,7 @@ function HomeContent({
   /** `null` until downloaded. */
   upcoming: Hackathon[] | null;
   past: Hackathon[] | null;
-  error: string | null;
+  errors: Partial<Record<"upcoming" | "past", string>>;
   load: (status: "upcoming" | "past") => void;
   uniqueUpcomingLocations: string[];
   uniquePastLocations: string[];
@@ -199,6 +203,7 @@ function HomeContent({
   // never open them, so they are downloaded on demand.
   const current = filters.status === "upcoming" ? upcoming : past;
   const loading = current === null;
+  const error = errors[filters.status];
 
   useEffect(() => {
     if (urlRead && current === null) load(filters.status);

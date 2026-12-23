@@ -41,7 +41,8 @@ function matchesSearch(
     [
       hackathon.city,
       hackathon.venue,
-      code && countryNames.of(code),
+      // `of` throws on anything that is not shaped like a region code.
+      code && /^[a-z]{2}$/i.test(code) && countryNames.of(code),
       code && europeanCountries.getCountryName(code),
       ...(hackathon.topics ?? []),
     ]

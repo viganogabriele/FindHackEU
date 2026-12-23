@@ -112,6 +112,15 @@ export function FiltersPanel({
   const [locationOpen, setLocationOpen] = useState(false);
   const [topicOpen, setTopicOpen] = useState(false);
   const [radiusQuery, setRadiusQuery] = useState(filters.radius?.query ?? "");
+  // A radius can also arrive from a shared link, after this panel has mounted.
+  const appliedQuery = filters.radius?.fromDevice
+    ? undefined
+    : filters.radius?.query;
+  const [syncedQuery, setSyncedQuery] = useState(appliedQuery);
+  if (appliedQuery !== syncedQuery) {
+    setSyncedQuery(appliedQuery);
+    if (appliedQuery) setRadiusQuery(appliedQuery);
+  }
   const [radiusLoading, setRadiusLoading] = useState(false);
   const [radiusError, setRadiusError] = useState<string | null>(null);
   const availableLocations =

@@ -73,3 +73,10 @@ it("recognizes events that are over", () => {
   ).toBe(true);
   expect(hasEnded(event("c", new Date(2026, 11, 21, 9)), now)).toBe(true);
 });
+
+it("keeps an event with a date-only end for that whole day", () => {
+  const start = new Date("2026-12-20T00:00:00Z");
+  const today = event("d", start, "physical", new Date("2026-12-22T00:00:00Z"));
+  expect(hasEnded(today, new Date("2026-12-22T15:00:00Z"))).toBe(false);
+  expect(hasEnded(today, new Date("2026-12-23T01:00:00Z"))).toBe(true);
+});
