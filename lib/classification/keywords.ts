@@ -53,6 +53,7 @@ export const figurativeHackPatterns: RegExp[] = [
   /\b(growth|life|bio|productivity|travel|career|mind|brain|sleep|marketing|sales|seo|money)[\s-]*hacks?\b/g,
   /\bhacks?\s+(your|my|the)\s+(life|sleep|health|career|brain|mind|body|productivity|algorithm|job\s+market)\b/g,
   /\bhack\s+house\b/g, // a residency/venue, not a hackathon
+  /\b(shack|whack)s?\b/g, // ordinary words that only end in "hack"
 ];
 
 /**
@@ -163,7 +164,10 @@ export const strongExclusionPatterns: RegExp[] = [
   /\bawards?\s+ceremony\b/,
   // Side events and side registrations of a hackathon that is (or should be)
   // listed on its own.
-  /\b(barbecue|bbq|happy\s+hour|info(rmation)?\s+(session|night|evening))\b/,
+  // Food and drinks named after a "+", "&", "with" or "and" are a perk of
+  // the event ("AI Hackathon + BBQ"), not a separate side event.
+  /(?<!(\+|&|\bwith|\band)\s*)\b(barbecue|bbq|happy\s+hour)\b/,
+  /\binfo(rmation)?\s+(session|night|evening)\b/,
   /\bopening\s+(event|ceremony)\b/,
   /\bscreening\s+(and|&)\s+party\b/,
   /^[[(](mentors?|jury|judges?|volunteers?|sponsors?)\b/,

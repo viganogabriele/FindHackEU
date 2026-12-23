@@ -11,6 +11,8 @@ describe("classifyHackathon", () => {
     "ExeHacks",
     "BloomHack 2027",
     "Campaign Lab Winter Hack Night!",
+    "AI Hackathon + BBQ",
+    "Hackathon & Happy Hour",
     "Concours de programmation pour développeurs",
   ])("accepts %s", (title) => {
     expect(classifyHackathon(title).isHackathon).toBe(true);
@@ -27,6 +29,9 @@ describe("classifyHackathon", () => {
     "Accessibility and AI  Hackathon  - Opening Event",
     "Creators’ Barbecue at the Big Screen Hack House, Cannes",
     "ART HACK - the after party",
+    // Words that only happen to end in "hack".
+    "Love Shack Party",
+    "Whack-a-Mole Night",
     // Product demos and talks that merely mention AI and building.
     "From Prototype to Product: Watch AI Agents Build an App, Live, by Voice",
     "Building Your Team’s AI Tool Stack: What to Use, When and Why",
