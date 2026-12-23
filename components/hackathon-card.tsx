@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "@/contexts/translation-context";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -45,6 +45,7 @@ export interface HackathonCardData {
   location_type?: "physical" | "online" | "hybrid" | "tbd";
   topics?: string[] | null;
   notes?: string | null;
+  source?: string;
   // Still present in the underlying data/pipeline (see app/api/update) -
   // deliberately no longer rendered as a badge on this card (maintainer
   // feedback: presentation-only removal, not a data change).
@@ -220,7 +221,7 @@ export function HackathonCard({
                 </span>
               </div>
             )}
-            {hackathon.city || hackathon.country_code ? (
+            {(hackathon.city || hackathon.country_code) && (
               <div
                 className={cn(
                   "flex min-w-0 shrink items-center gap-2 text-sm text-muted-foreground",
@@ -237,22 +238,24 @@ export function HackathonCard({
                     europeanCountries.getCountryEmoji(hackathon.country_code)}
                 </span>
               </div>
-            ) : (
-              // Issue #21: no city/country resolved (online/hybrid/tbd
-              // event) - show a badge explaining why instead of leaving
-              // blank space where a location would normally be.
-              locationType !== "physical" && (
-                <div
-                  className={cn(
-                    "flex min-w-0 shrink items-center gap-2 text-sm text-muted-foreground",
-                    compact && "text-xs leading-5",
-                  )}
-                >
-                  <LocationTypeBadge type={locationType} />
-                </div>
-              )
             )}
+            {/* An online event can carry its organizer's country, and showing
+                only that made it look like something to travel to. An event in
+                person without a known place says so instead of leaving a gap. */}
+            {(locationType === "online" || locationType === "hybrid") && (
+              <LocationTypeBadge type={locationType} />
+            )}
+            {(locationType === "physical" || locationType === "tbd") &&
+              !hackathon.city &&
+              !hackathon.country_code && <LocationTypeBadge type="tbd" />}
           </div>
+          {!adminTheme && !compact && (
+            <HackathonTiming
+              start={hackathon.date_start}
+              end={hackathon.date_end}
+              source={hackathon.source}
+            />
+          )}
         </div>
 
         {hackathon.topics && hackathon.topics.length > 0 && (
@@ -295,6 +298,55 @@ export function HackathonCard({
       )}
     </Card>
   );
+}
+
+const SOURCE_NAMES: Record<string, string> = {
+  luma: "Luma",
+  devfolio: "Devfolio",
+  mlh: "MLH",
+  ethglobal: "ETHGlobal",
+  eventbrite: "Eventbrite",
+  devpost: "Devpost",
+};
+
+/** "in 12 days · Luma": how soon it is, and which site "Join" opens. */
+function HackathonTiming({
+  start,
+  end,
+  source,
+}: {
+  start: string | null;
+  end?: string | null;
+  source?: string;
+}) {
+  const { t, locale } = useTranslation();
+  const [today] = useState(() => new Date());
+  const relativeDay = (value: string) => {
+    const date = new Date(value);
+    const midnight = (d: Date) =>
+      Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+    const days = Math.round((midnight(date) - midnight(today)) / 86_400_000);
+    const label = new Intl.RelativeTimeFormat(locale, {
+      numeric: "auto",
+    }).format(days, "day");
+    return { days, label };
+  };
+
+  const starts = start ? relativeDay(start) : null;
+  const ends = end ? relativeDay(end) : null;
+  // Further away than this, the date above says it better.
+  const isSoon = (days: number) => days >= 0 && days <= 30;
+  const timing =
+    starts && isSoon(starts.days)
+      ? starts.label
+      : starts && starts.days < 0 && ends && isSoon(ends.days)
+        ? t("card.ends", { when: ends.label })
+        : null;
+  const parts = [timing, source && SOURCE_NAMES[source]].filter(Boolean);
+
+  return parts.length > 0 ? (
+    <p className="text-xs text-muted-foreground">{parts.join(" · ")}</p>
+  ) : null;
 }
 
 function LocationTypeBadge({ type }: { type: "online" | "hybrid" | "tbd" }) {

@@ -69,6 +69,11 @@ export const TranslationProvider: React.FC<{ children: React.ReactNode }> = ({
     useLocaleStore.persist.rehydrate();
   }, []);
 
+  // Screen readers and the browser's own translator go by this attribute.
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+
   const messages = useMemo(() => MESSAGES[locale] || MESSAGES["en"], [locale]);
 
   const value = useMemo(() => {

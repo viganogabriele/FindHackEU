@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { FiltersPanel } from "@/components/filters-panel";
+import { weekendRange } from "@/components/quick-filters";
 import { FilterProvider } from "@/contexts/filter-context";
 import { TranslationProvider } from "@/contexts/translation-context";
 
@@ -61,7 +62,7 @@ describe("FiltersPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Filters" }));
 
     // includeNonEnglish defaults to true (opt-out) - toggling it off is what
-    // surfaces the "hidden" chip, matching includeOnline's existing pattern.
+    // surfaces the "hidden" chip.
     const languageSwitch = screen.getByRole("checkbox", {
       name: /show non-.* hackathons/i,
     });
@@ -93,7 +94,7 @@ describe("FiltersPanel", () => {
     ).toBeNull();
   });
 
-  it("removes the show-online-events filter when its chip is dismissed", () => {
+  it("switches between in-person and online events in one tap", () => {
     render(
       <TranslationProvider>
         <FilterProvider>
@@ -105,36 +106,43 @@ describe("FiltersPanel", () => {
         </FilterProvider>
       </TranslationProvider>,
     );
+    const pressed = (name: string) =>
+      screen.getByRole("button", { name }).getAttribute("aria-pressed");
 
-    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    expect(pressed("All")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "In person" }));
+    expect(pressed("In person")).toBe("true");
+    expect(pressed("All")).toBe("false");
+  });
 
-    const onlineSwitch = screen.getByRole("checkbox", {
-      name: /show online events/i,
+  it("toggles the weekend range on and off", () => {
+    render(
+      <TranslationProvider>
+        <FilterProvider>
+          <FiltersPanel
+            uniqueUpcomingLocations={[]}
+            uniquePastLocations={[]}
+            uniqueTopics={[]}
+          />
+        </FilterProvider>
+      </TranslationProvider>,
+    );
+    const weekend = screen.getByRole("button", { name: "This weekend" });
+
+    fireEvent.click(weekend);
+    expect(weekend.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(weekend);
+    expect(weekend.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it.each([
+    ["Monday", 21],
+    ["Friday", 25],
+    ["Sunday", 27],
+  ])("on a %s the weekend is Friday to Sunday", (_day, date) => {
+    expect(weekendRange(new Date(2026, 11, date, 15))).toEqual({
+      from: new Date(2026, 11, 25),
+      to: new Date(2026, 11, 27),
     });
-    expect(onlineSwitch.getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(onlineSwitch);
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-
-    const removeOnlineFilter = screen.getByRole("button", {
-      name: /remove online events hidden filter/i,
-    });
-    fireEvent.click(removeOnlineFilter);
-
-    // Same reasoning as the language-filter test above: the Sheet unmounts
-    // on close, so re-open and re-query instead of asserting on the stale
-    // pre-close `onlineSwitch` reference.
-    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
-    expect(
-      screen
-        .getByRole("checkbox", {
-          name: /show online events/i,
-        })
-        .getAttribute("aria-checked"),
-    ).toBe("true");
-    expect(
-      screen.queryByRole("button", {
-        name: /remove online events hidden filter/i,
-      }),
-    ).toBeNull();
   });
 });

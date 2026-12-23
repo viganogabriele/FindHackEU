@@ -1,4 +1,5 @@
-import type { FilterState } from "@/contexts/filter-context";
+import type { EventFormat, FilterState } from "@/contexts/filter-context";
+import { europeanCountries } from "@/lib/european-countries";
 import { looksLikeForeignLanguage } from "@/lib/detect-non-english";
 import {
   hackathonMatchesLocationFilter,
@@ -15,17 +16,67 @@ function endOfDay(date: Date): Date {
   return end;
 }
 
+function normalize(text: string): string {
+  return text
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+/**
+ * Every typed word must match. In the name it may match anywhere ("hack" finds
+ * "ExeHacks"); in city, country and topics only at the start of a word, so
+ * "ai" doesn't return everything in Spain.
+ */
+function matchesSearch(
+  hackathon: Hackathon,
+  terms: string[],
+  countryNames: Intl.DisplayNames,
+): boolean {
+  if (terms.length === 0) return true;
+
+  const name = normalize(hackathon.name);
+  const code = hackathon.country_code;
+  const words = normalize(
+    [
+      hackathon.city,
+      hackathon.venue,
+      // `of` throws on anything that is not shaped like a region code.
+      code && /^[a-z]{2}$/i.test(code) && countryNames.of(code),
+      code && europeanCountries.getCountryName(code),
+      ...(hackathon.topics ?? []),
+    ]
+      .filter(Boolean)
+      .join(" "),
+  ).split(/[^\p{L}\p{N}]+/u);
+
+  return terms.every(
+    (term) =>
+      name.includes(term) || words.some((word) => word.startsWith(term)),
+  );
+}
+
+function matchesFormat(
+  locationType: Hackathon["location_type"],
+  format: EventFormat,
+): boolean {
+  if (format === "all" || locationType === "hybrid") return true;
+  return (locationType === "online") === (format === "online");
+}
+
 export function filterAndSortHackathons(
   hackathons: Hackathon[],
   filters: FilterState,
   locale: string,
   bookmarkedIds: readonly string[] = [],
 ) {
+  const searchTerms = normalize(filters.search).split(/\s+/).filter(Boolean);
+  const countryNames = new Intl.DisplayNames([locale, "en"], {
+    type: "region",
+  });
+
   const filtered = hackathons.filter((hackathon) => {
-    if (
-      filters.search &&
-      !hackathon.name.toLowerCase().includes(filters.search.toLowerCase())
-    ) {
+    if (!matchesSearch(hackathon, searchTerms, countryNames)) {
       return false;
     }
 
@@ -65,7 +116,7 @@ export function filterAndSortHackathons(
       return false;
     }
 
-    if (!filters.includeOnline && hackathon.location_type === "online") {
+    if (!matchesFormat(hackathon.location_type, filters.format)) {
       return false;
     }
 

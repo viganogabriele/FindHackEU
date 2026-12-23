@@ -30,6 +30,7 @@ import {
   ActiveFilterChips,
   type ActiveFilterChip,
 } from "@/components/active-filter-chips";
+import { QuickFilters } from "@/components/quick-filters";
 import { PublicSubmitForm } from "@/components/public-submit-form";
 import { Button } from "@/components/ui/button";
 import {
@@ -111,6 +112,15 @@ export function FiltersPanel({
   const [locationOpen, setLocationOpen] = useState(false);
   const [topicOpen, setTopicOpen] = useState(false);
   const [radiusQuery, setRadiusQuery] = useState(filters.radius?.query ?? "");
+  // A radius can also arrive from a shared link, after this panel has mounted.
+  const appliedQuery = filters.radius?.fromDevice
+    ? undefined
+    : filters.radius?.query;
+  const [syncedQuery, setSyncedQuery] = useState(appliedQuery);
+  if (appliedQuery !== syncedQuery) {
+    setSyncedQuery(appliedQuery);
+    if (appliedQuery) setRadiusQuery(appliedQuery);
+  }
   const [radiusLoading, setRadiusLoading] = useState(false);
   const [radiusError, setRadiusError] = useState<string | null>(null);
   const availableLocations =
@@ -138,7 +148,6 @@ export function FiltersPanel({
     ) +
     Number(Boolean(filters.dateRange?.from || filters.dateRange?.to)) +
     Number(!filters.includeNonEnglish) +
-    Number(!filters.includeOnline) +
     Number(filters.showBookmarked);
 
   const toggleLocation = (location: string) => {
@@ -268,15 +277,6 @@ export function FiltersPanel({
           },
         ]
       : []),
-    ...(!filters.includeOnline
-      ? [
-          {
-            id: "online-hidden",
-            label: t("filters.onlineHidden"),
-            onRemove: () => updateFilter("includeOnline", true),
-          },
-        ]
-      : []),
     ...(filters.showBookmarked
       ? [
           {
@@ -356,14 +356,6 @@ export function FiltersPanel({
               }
             >
               {t("filters.includeOtherLanguages", { language: languageName })}
-            </FilterCheck>
-            <FilterCheck
-              checked={filters.includeOnline}
-              onCheckedChange={(checked) =>
-                updateFilter("includeOnline", checked)
-              }
-            >
-              {t("filters.showOnlineEvents")}
             </FilterCheck>
           </div>
         </div>
@@ -651,6 +643,7 @@ export function FiltersPanel({
           </div>
         </div>
       </div>
+      <QuickFilters />
       <ActiveFilterChips chips={chips} />
     </section>
   );

@@ -19,6 +19,12 @@ import { SiteFooter } from "@/components/site-footer";
 import { useFilters } from "@/contexts/filter-context";
 import { filterAndSortHackathons } from "@/lib/filter-hackathons";
 import {
+  readFiltersFromSearch,
+  writeFiltersToSearch,
+  type HomeView,
+} from "@/lib/filter-url";
+import { hasEnded } from "@/lib/hackathon-sections";
+import {
   useBookmarksHydration,
   useBookmarksStore,
 } from "@/lib/bookmarks-store";
@@ -41,73 +47,59 @@ const HackathonCalendar = dynamic(
 
 const NO_BOOKMARKS: readonly string[] = [];
 
+async function fetchByStatus(
+  status: "upcoming" | "estimated" | "past",
+): Promise<Hackathon[]> {
+  const response = await fetch(`/api/hackathons?status=${status}`);
+  const body = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    throw new Error(
+      typeof body?.error === "string"
+        ? body.error
+        : `Request failed with status ${response.status}`,
+    );
+  }
+
+  return body?.data ?? [];
+}
+
 export default function Home() {
-  const [upcoming, setUpcoming] = useState<Hackathon[]>([]);
-  const [past, setPast] = useState<Hackathon[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [upcoming, setUpcoming] = useState<Hackathon[] | null>(null);
+  const [past, setPast] = useState<Hackathon[] | null>(null);
+  // Per list: a failed download of past events must not hide the upcoming ones.
+  const [errors, setErrors] = useState<
+    Partial<Record<"upcoming" | "past", string>>
+  >({});
 
-  const fetchHackathons = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const load = useCallback(async (status: "upcoming" | "past") => {
+    setErrors((previous) => ({ ...previous, [status]: undefined }));
     try {
-      // "estimated" (a status a hackathon can hold when it was approved
-      // from a candidate with no recoverable structured date - see
-      // lib/services/promote-candidate.ts) was never fetched here, so any
-      // such hackathon was permanently invisible on the site despite being
-      // a real, approved, published row (found from a real approved
-      // event - Yellow Tech's "Hack The Peak" - not showing up after
-      // approval). Folded into the `upcoming` bucket: from a visitor's
-      // perspective "we know it's happening, just not exactly when" is a
-      // form of upcoming, not a separate status worth its own UI section.
-      const [upcomingRes, pastRes, estimatedRes] = await Promise.all([
-        fetch("/api/hackathons?status=upcoming"),
-        fetch("/api/hackathons?status=past"),
-        fetch("/api/hackathons?status=estimated"),
-      ]);
-
-      if (!upcomingRes.ok || !pastRes.ok || !estimatedRes.ok) {
-        const failedRes = !upcomingRes.ok
-          ? upcomingRes
-          : !pastRes.ok
-            ? pastRes
-            : estimatedRes;
-        let message = `Request failed with status ${failedRes.status}`;
-        try {
-          const body = await failedRes.json();
-          if (body && typeof body.error === "string") {
-            message = body.error;
-          }
-        } catch {
-          // Response body wasn't JSON (or was empty) - keep the generic message.
-        }
-        throw new Error(message);
+      if (status === "past") {
+        setPast(await fetchByStatus("past"));
+        return;
       }
 
-      const upcomingData = await upcomingRes.json();
-      const pastData = await pastRes.json();
-      const estimatedData = await estimatedRes.json();
-
+      // "estimated" events were approved without an exact date (see
+      // lib/services/promote-candidate.ts). To a visitor that is still an
+      // upcoming event, so they share its list.
+      const [dated, estimated] = await Promise.all([
+        fetchByStatus("upcoming"),
+        fetchByStatus("estimated"),
+      ]);
+      const now = new Date();
       setUpcoming(
         dedupeByNormalizedUrl([
-          ...(upcomingData.data || []),
-          ...(estimatedData.data || []),
+          ...dated.filter((hackathon) => !hasEnded(hackathon, now)),
+          ...estimated,
         ]),
       );
-      setPast(pastData.data || []);
     } catch (err) {
       console.error("Error fetching hackathons:", err);
-      setError(err instanceof Error ? err.message : "Unknown error");
-      setUpcoming([]);
-      setPast([]);
-    } finally {
-      setLoading(false);
+      const message = err instanceof Error ? err.message : "Unknown error";
+      setErrors((previous) => ({ ...previous, [status]: message }));
     }
   }, []);
-
-  useEffect(() => {
-    fetchHackathons();
-  }, [fetchHackathons]);
 
   const { uniqueUpcomingLocations, uniquePastLocations, uniqueTopics } =
     useMemo(() => {
@@ -115,10 +107,10 @@ export default function Home() {
       // distinct country plus every distinct "City, Country" combination
       // (issue #73 - lets a visitor filter by "all of Italy" instead of
       // picking every city one at a time).
-      const upcomingLocations = buildLocationOptions(upcoming);
-      const pastLocations = buildLocationOptions(past);
+      const upcomingLocations = buildLocationOptions(upcoming ?? []);
+      const pastLocations = buildLocationOptions(past ?? []);
 
-      const allHackathons = [...upcoming, ...past];
+      const allHackathons = [...(upcoming ?? []), ...(past ?? [])];
       const topics = Array.from(
         new Set(allHackathons.flatMap((h) => h.topics || [])),
       );
@@ -140,9 +132,8 @@ export default function Home() {
       <HomeContent
         upcoming={upcoming}
         past={past}
-        loading={loading}
-        error={error}
-        fetchHackathons={fetchHackathons}
+        errors={errors}
+        load={load}
         uniqueUpcomingLocations={uniqueUpcomingLocations}
         uniquePastLocations={uniquePastLocations}
         uniqueTopics={uniqueTopics}
@@ -154,23 +145,22 @@ export default function Home() {
 function HomeContent({
   upcoming,
   past,
-  loading,
-  error,
-  fetchHackathons,
+  errors,
+  load,
   uniqueUpcomingLocations,
   uniquePastLocations,
   uniqueTopics,
 }: {
-  upcoming: Hackathon[];
-  past: Hackathon[];
-  loading: boolean;
-  error: string | null;
-  fetchHackathons: () => void;
+  /** `null` until downloaded. */
+  upcoming: Hackathon[] | null;
+  past: Hackathon[] | null;
+  errors: Partial<Record<"upcoming" | "past", string>>;
+  load: (status: "upcoming" | "past") => void;
   uniqueUpcomingLocations: string[];
   uniquePastLocations: string[];
   uniqueTopics: HackathonTopic[];
 }) {
-  const { filters, updateFilter } = useFilters();
+  const { filters, setFilters, updateFilter } = useFilters();
   const { locale, t } = useTranslation();
   useBookmarksHydration();
   const bookmarkedIds = useBookmarksStore((state) => state.bookmarkedIds);
@@ -178,13 +168,53 @@ function HomeContent({
   const effectiveBookmarkedIds = filters.showBookmarked
     ? bookmarkedIds
     : NO_BOOKMARKS;
-  const [view, setView] = useState<"list" | "map" | "calendar">("list");
+  const [view, setView] = useState<HomeView>("list");
+  // The address is only readable in the browser, so the first render uses the
+  // defaults (matching the server's HTML) and the link's filters follow.
+  const [urlRead, setUrlRead] = useState(false);
+
+  useEffect(() => {
+    if (urlRead) {
+      const search = writeFiltersToSearch(
+        window.location.search,
+        filters,
+        view,
+      );
+      if (search !== window.location.search) {
+        window.history.replaceState(
+          window.history.state,
+          "",
+          `${window.location.pathname}${search}${window.location.hash}`,
+        );
+      }
+      return;
+    }
+
+    const fromUrl = readFiltersFromSearch(window.location.search);
+    setFilters(fromUrl.filters);
+    // One extra render, once, right after hydration: the address bar is an
+    // external source the server render cannot see.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setView(fromUrl.view);
+    setUrlRead(true);
+  }, [urlRead, filters, view, setFilters]);
+
+  // Past events are ten times the size of the upcoming list and most visitors
+  // never open them, so they are downloaded on demand.
+  const current = filters.status === "upcoming" ? upcoming : past;
+  const loading = current === null;
+  const error = errors[filters.status];
+
+  useEffect(() => {
+    if (urlRead && current === null) load(filters.status);
+  }, [urlRead, current, filters.status, load]);
+
   // Set when a calendar day cell is clicked, so the resulting single-day
   // filter can be undone by "back to calendar" without losing whatever
   // filters (topics, location, ...) were already active before that click -
   // only the day filter and the view itself get restored, nothing else.
   const [calendarDayOrigin, setCalendarDayOrigin] = useState<{
-    view: "list" | "map" | "calendar";
+    view: HomeView;
     dateRange: DateRange | undefined;
     day: Date;
   } | null>(null);
@@ -227,19 +257,19 @@ function HomeContent({
   const filteredHackathons = useMemo(
     () =>
       filterAndSortHackathons(
-        filters.status === "upcoming" ? upcoming : past,
+        current ?? [],
         filters,
         locale,
         effectiveBookmarkedIds,
       ),
-    [filters, locale, upcoming, past, effectiveBookmarkedIds],
+    [filters, locale, current, effectiveBookmarkedIds],
   );
 
   return (
     <div className="flex min-h-screen flex-col">
       <SiteHeader />
       <main className="mx-auto w-full max-w-screen-2xl flex-1 px-4 py-8 sm:px-6 lg:px-8">
-        <TranslatedHeader />
+        <TranslatedHeader upcoming={upcoming} />
         <Separator className="my-8 [mask-image:linear-gradient(to_right,transparent,black_15%,black_85%,transparent)]" />
         <FiltersPanel
           uniqueUpcomingLocations={uniqueUpcomingLocations}
@@ -312,7 +342,7 @@ function HomeContent({
           }
         />
         {error ? (
-          <ErrorState message={error} onRetry={fetchHackathons} />
+          <ErrorState message={error} onRetry={() => load(filters.status)} />
         ) : (
           <>
             {!loading && <PublicSubmitForm className="mb-6 w-full sm:hidden" />}
@@ -339,8 +369,8 @@ function HomeContent({
                   </Button>
                 )}
                 <HackathonList
-                  upcoming={upcoming}
-                  past={past}
+                  upcoming={upcoming ?? []}
+                  past={past ?? []}
                   loading={loading}
                   filteredHackathons={filteredHackathons}
                 />
@@ -376,12 +406,29 @@ function ErrorState({
   );
 }
 
-function TranslatedHeader() {
+function TranslatedHeader({ upcoming }: { upcoming: Hackathon[] | null }) {
   const { t } = useTranslation();
+  const online = upcoming?.filter((h) => h.location_type === "online") ?? [];
+  const physical = upcoming?.filter((h) => h.location_type !== "online") ?? [];
+  const countries = new Set(
+    physical.map((h) => h.country_code).filter(Boolean),
+  );
+
   return (
     <div>
-      <h1 className="mb-3 text-3xl font-bold">{t("title")}</h1>
-      <p className="text-muted-foreground">{t("subtitle")}</p>
+      <h1 className="mb-3 text-3xl font-bold text-balance">
+        {t("hero.title")}
+      </h1>
+      {/* The subtitle holds the line until the numbers are in. */}
+      <p className="text-muted-foreground">
+        {upcoming?.length
+          ? t("hero.stats", {
+              physical: physical.length,
+              countries: countries.size,
+              online: online.length,
+            })
+          : t("subtitle")}
+      </p>
     </div>
   );
 }
