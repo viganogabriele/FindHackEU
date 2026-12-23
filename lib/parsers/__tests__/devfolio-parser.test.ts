@@ -16,6 +16,7 @@ interface MockDevfolioHackathon {
   is_online?: boolean;
   city?: string | null;
   country?: string | null;
+  timezone?: string;
 }
 
 function buildResponse(items: MockDevfolioHackathon[], pages = 1) {
@@ -111,6 +112,37 @@ describe("DevfolioParser", () => {
     const results = (await pendingParse).hackathons;
 
     expect(results).toHaveLength(0);
+  });
+
+  it("uses the timezone to place an in-person event without a country", async () => {
+    const event = (name: string, timezone: string, is_online = false) => ({
+      uuid: name,
+      name,
+      slug: name.toLowerCase(),
+      starts_at: FUTURE,
+      is_online,
+      country: null,
+      timezone,
+    });
+    mockFetchPerFilter({
+      upcoming: [
+        event("Kolkata", "Asia/Calcutta"),
+        event("Remote", "Asia/Calcutta", true),
+        event("Vienna", "Europe/Vienna"),
+        event("Bosphorus", "Asia/Istanbul"),
+      ],
+    });
+
+    const pendingParse = new DevfolioParser().parse();
+    await vi.runAllTimersAsync();
+    const result = await pendingParse;
+
+    expect(result.hackathons.map(({ name }) => name)).toEqual([
+      "Remote",
+      "Vienna",
+      "Bosphorus",
+    ]);
+    expect(result.dropped?.byCountry).toBe(1);
   });
 
   it("leaves location undetermined (not dropped) for an online event with no country", async () => {

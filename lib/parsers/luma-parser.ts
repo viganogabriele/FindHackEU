@@ -28,6 +28,10 @@ interface LumaEvent {
   url: string;
   description?: string;
   geo_address_info?: LumaGeoInfo;
+  coordinate?: { latitude?: number; longitude?: number } | null;
+  // "public" when anyone can see the address; otherwise the coordinate is
+  // deliberately vague and must not be presented as a precise location.
+  geo_address_visibility?: string;
   // Explicit top-level signal (NOT inside geo_address_info, and observed
   // directly on live API responses, 2026-09-01 — see issue #21): only
   // "offline" has ever been observed in practice (this endpoint's bounding
@@ -43,12 +47,18 @@ interface LumaEventEntry {
 
 interface LumaApiResponse {
   entries?: LumaEventEntry[];
-  has_more?: boolean;
-  next_cursor?: string;
+}
+
+/** Geographic rectangle a Luma query is limited to. */
+interface LumaBounds {
+  south: number;
+  north: number;
+  west: number;
+  east: number;
 }
 
 /**
- * Per-slug counters for the existing reject points this file already had
+ * Per-run counters for the existing reject points this file already had
  * (classifier, date window, non-European country) - just surfaced through
  * the return value instead of only console.log/warn (issue #31). No new
  * rejection logic; only counting around what already exists.
@@ -68,13 +78,18 @@ interface LumaDropStats {
 // clause. Accepted as a conscious, monitored trade-off for now because it is
 // currently this project's only source with meaningful European coverage -
 // see issue #65 for the full reasoning and the conditions for revisiting
-// this. Keep request volume low (LUMA_MAX_PAGES_PER_SLUG) and do not treat
+// this. Keep request volume low (LUMA_MAX_REQUESTS) and do not treat
 // this as a stable, guaranteed-free API.
 export class LumaParser extends BaseParser {
   readonly name = "luma";
   readonly enabled = true;
 
-  private readonly slugs = ["tech", "ai", "crypto"];
+  // Free-text search, not the "tech"/"ai"/"crypto" category feeds this
+  // parser used to page through. Measured live on 2026-12-22: 11 category
+  // requests read 544 mostly unrelated events (the page cap ended about four
+  // weeks ahead) and yielded 20 hackathons, while this search yielded 117.
+  // Matching is semantic, so "buildathon"/"hack day" titles come back too.
+  private readonly query = "hackathon";
 
   // Bounding box originale: invariata.
   private readonly bounds = {
@@ -90,20 +105,25 @@ export class LumaParser extends BaseParser {
   // Luma accetta 50 eventi per richiesta.
   private readonly paginationLimit = 50;
 
-  // Configurabile via env var per bilanciare copertura e rischio
-  // di anti-abuse checks lato Luma; default a più di una pagina
-  // per superare gli hackathon oltre la posizione 50.
-  private readonly maxPagesPerSlug = LumaParser.resolveMaxPagesPerSlug();
+  // A search returns at most one page of best matches and reports
+  // `has_more: false` even when it had more, so a full page is the only sign
+  // of truncation. The area is then split in two and searched again.
+  // Below this many hackathons on a full page the rest is filler, meaning
+  // the real matches have already all been returned.
+  private readonly splitThreshold = 12;
+
+  // Hard ceiling on requests per run, to stay polite with an undocumented
+  // endpoint (see the known-risk note above). A normal run uses about half.
+  private readonly maxRequests = LumaParser.resolveMaxRequests();
 
   // Piccolo delay tra le richieste di pagine successive per restare
   // ben al di sotto di eventuali rate limit impliciti di Luma.
   private readonly pageDelayMs = 350;
 
-  private static resolveMaxPagesPerSlug(): number {
-    const raw = process.env.LUMA_MAX_PAGES_PER_SLUG;
-    const parsed = raw ? parseInt(raw, 10) : NaN;
+  private static resolveMaxRequests(): number {
+    const parsed = Number.parseInt(process.env.LUMA_MAX_REQUESTS ?? "", 10);
 
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 5;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 40;
   }
 
   private sleep(ms: number): Promise<void> {
@@ -111,203 +131,182 @@ export class LumaParser extends BaseParser {
   }
 
   protected async discover(): Promise<DiscoverResult> {
-    const allHackathons: ParsedHackathon[] = [];
     const errors: string[] = [];
-    // Tracked separately from `errors.length` for the status decision
-    // below: a slug that truncated still fetched *some* real data (just
-    // known-incomplete), which is a "partial" run, never a "failed" one -
-    // unlike a slug whose fetch actually threw. Counting truncations
-    // toward the same failure tally as hard errors would wrongly report
-    // "failed" if every slug happened to truncate but none actually
-    // errored (found in code review).
-    let hardFailures = 0;
-    // Aggregated per-stage drop counts across every slug (issue #31) -
-    // surfaced through the return value (previously only visible via
-    // scattered console.log/warn calls, with no structured accounting).
-    const dropped: Required<DroppedCounts> = {
-      byClassifier: 0,
-      byDateWindow: 0,
-      byCountry: 0,
-    };
+    const eventsByUrl = new Map<string, LumaEventEntry>();
+    const queue: LumaBounds[] = [this.bounds];
+    let requests = 0;
+    let succeeded = 0;
 
-    for (const slug of this.slugs) {
+    // Breadth-first, so if the request ceiling is ever hit the whole of
+    // Europe has been covered coarsely instead of one corner in detail.
+    while (queue.length > 0 && requests < this.maxRequests) {
+      const bounds = queue.shift()!;
+
+      if (requests > 0) {
+        await this.sleep(this.pageDelayMs);
+      }
+
+      requests++;
+
       try {
-        const { events, pagesFetched, truncated, truncationReason } =
-          await this.fetchEventsForSlug(slug);
-        const stats: LumaDropStats = {
-          excludedPastFutureWindow: 0,
-          droppedByClassifier: 0,
-          droppedByCountry: 0,
-        };
-        const hackathons = this.filterHackathons(events, stats);
+        const page = await this.fetchArea(bounds);
+        succeeded++;
 
-        dropped.byClassifier += stats.droppedByClassifier;
-        dropped.byDateWindow += stats.excludedPastFutureWindow;
-        dropped.byCountry += stats.droppedByCountry;
-
-        console.log(
-          `Luma [${slug}]: fetched ${pagesFetched} page(s), ` +
-            `${events.length} raw events, matched ${hackathons.length} hackathons, ` +
-            `dropped ${stats.droppedByClassifier} by classifier, ` +
-            `${stats.excludedPastFutureWindow} beyond the ${MAX_FUTURE_DAYS}-day ` +
-            `future window, ${stats.droppedByCountry} as non-European`,
-        );
-
-        if (truncated && truncationReason) {
-          const truncationMessage =
-            truncationReason === "missing-cursor"
-              ? "Luma reported has_more: true but no next_cursor - some " +
-                "events for this category may not have been fetched this run"
-              : `stopped at the ${this.maxPagesPerSlug}-page limit while Luma ` +
-                `still reported more results (has_more: true) - some events ` +
-                `for this category were not fetched this run`;
-
-          console.warn(`Luma [${slug}]: ${truncationMessage}.`);
-
-          // Previously only logged, so a truncated-but-otherwise-fine run
-          // still reported status "ok" - indistinguishable from a fully
-          // complete one (found in code review, verified with a live
-          // probe: has_more: true + a 1-page cap returned {status: "ok",
-          // success: true}). Recording it as an error (but NOT a hard
-          // failure - see `hardFailures` above) is what shifts `status`
-          // to "partial" below, and surfaces it in sourceResults[...].error
-          // in the API response.
-          errors.push(`[${slug}] ${truncationMessage}`);
+        for (const entry of page) {
+          // Keep malformed entries out of the map; mapEventToHackathon
+          // would reject them anyway.
+          if (entry?.event?.url) {
+            eventsByUrl.set(entry.event.url, entry);
+          }
         }
 
-        allHackathons.push(...hackathons);
+        if (this.isTruncated(page)) {
+          queue.push(...this.splitBounds(bounds, page));
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
 
-        console.error(`Error parsing slug ${slug}:`, error);
-        errors.push(`[${slug}] ${message}`);
-        hardFailures++;
+        console.error("Error searching Luma area:", bounds, error);
+        errors.push(
+          `[${bounds.south.toFixed(1)}..${bounds.north.toFixed(1)}, ` +
+            `${bounds.west.toFixed(1)}..${bounds.east.toFixed(1)}] ${message}`,
+        );
       }
     }
 
-    const hackathons = this.deduplicateHackathons(allHackathons);
-
-    let status: ParseStatus;
-
-    if (errors.length === 0) {
-      status = "ok";
-    } else if (hardFailures >= this.slugs.length) {
-      // Every slug we attempted actually failed to fetch (as opposed to
-      // merely truncating): this is a real provider failure, not
-      // "zero/incomplete matching events this run".
-      status = "failed";
-    } else {
-      status = "partial";
+    if (queue.length > 0) {
+      errors.push(
+        `stopped at the ${this.maxRequests}-request limit with ` +
+          `${queue.length} area(s) left to search in detail - some events ` +
+          "may be missing this run",
+      );
     }
 
-    const totalDropped =
-      dropped.byClassifier + dropped.byDateWindow + dropped.byCountry;
+    const stats: LumaDropStats = {
+      excludedPastFutureWindow: 0,
+      droppedByClassifier: 0,
+      droppedByCountry: 0,
+    };
+    const hackathons = this.deduplicateHackathons(
+      this.filterHackathons(Array.from(eventsByUrl.values()), stats),
+    );
+    const dropped: Required<DroppedCounts> = {
+      byClassifier: stats.droppedByClassifier,
+      byDateWindow: stats.excludedPastFutureWindow,
+      byCountry: stats.droppedByCountry,
+    };
+
+    const status: ParseStatus =
+      succeeded === 0 ? "failed" : errors.length > 0 ? "partial" : "ok";
 
     console.log(
-      `luma: ${hackathons.length} found, ${totalDropped} dropped ` +
-        `(classifier: ${dropped.byClassifier}, date: ${dropped.byDateWindow}, ` +
-        `country: ${dropped.byCountry})`,
+      `luma: ${hackathons.length} found in ${requests} request(s) and ` +
+        `${eventsByUrl.size} unique event(s), dropped ` +
+        `(classifier: ${dropped.byClassifier}, beyond the ${MAX_FUTURE_DAYS}-day ` +
+        `window: ${dropped.byDateWindow}, country: ${dropped.byCountry})`,
     );
 
     return { hackathons, errors, status, dropped };
   }
 
-  private async fetchEventsForSlug(slug: string): Promise<{
-    events: LumaEventEntry[];
-    pagesFetched: number;
-    // True when the loop stopped only because it hit `maxPagesPerSlug`
-    // while Luma still reported more pages available (`has_more: true`) -
-    // as opposed to stopping because the slug was genuinely exhausted.
-    // Previously this case was indistinguishable from "no more data"
-    // (found in code review): silently truncating without any signal that
-    // real events beyond the page cap were left unfetched.
-    truncated: boolean;
-    truncationReason?: "page-limit" | "missing-cursor";
-  }> {
-    const allEvents: LumaEventEntry[] = [];
-    let cursor: string | null = null;
-    let page = 0;
-
-    while (page < this.maxPagesPerSlug) {
-      if (page > 0) {
-        await this.sleep(this.pageDelayMs);
-      }
-
-      const params = new URLSearchParams({
-        slug,
-        south: this.bounds.south.toString(),
-        north: this.bounds.north.toString(),
-        west: this.bounds.west.toString(),
-        east: this.bounds.east.toString(),
-        pagination_limit: this.paginationLimit.toString(),
-      });
-
-      if (cursor) {
-        params.set("pagination_cursor", cursor);
-      }
-
-      const url = `${this.apiUrl}?${params.toString()}`;
-
-      page++;
-
-      // 10s timeout / 2 retries: Luma's discover endpoint is unauthenticated
-      // and occasionally slow or flaky; these defaults keep a single bad
-      // request from blocking the whole pipeline run (see issue #30) while
-      // still giving transient failures a couple of chances to recover.
-      const response = await fetchWithRetry(url, {
-        headers: {
-          Accept: "*/*",
-          "User-Agent": "Mozilla/5.0",
-          "x-luma-client-type": "luma-web",
-          "x-luma-timezone": "Europe/Rome",
-        },
-      });
-
-      if (!response.ok) {
-        const body = await response.text().catch(() => "");
-
-        throw new Error(
-          `Luma API HTTP ${response.status} for slug "${slug}"${
-            body ? `: ${body}` : ""
-          }`,
-        );
-      }
-
-      const data: LumaApiResponse = await response.json();
-      const events = Array.isArray(data.entries) ? data.entries : [];
-
-      allEvents.push(...events);
-
-      console.log(
-        `Luma [${slug}]: fetched page ${page} with ${events.length} events`,
-      );
-
-      if (!data.has_more) {
-        return { events: allEvents, pagesFetched: page, truncated: false };
-      }
-
-      if (!data.next_cursor) {
-        return {
-          events: allEvents,
-          pagesFetched: page,
-          truncated: true,
-          truncationReason: "missing-cursor",
-        };
-      }
-
-      if (page >= this.maxPagesPerSlug) {
-        break;
-      }
-
-      cursor = data.next_cursor;
+  /** Whether `page` probably left hackathons out (see `splitThreshold`). */
+  private isTruncated(page: LumaEventEntry[]): boolean {
+    if (page.length < this.paginationLimit) {
+      return false;
     }
 
-    return {
-      events: allEvents,
-      pagesFetched: page,
-      truncated: true,
-      truncationReason: "page-limit",
-    };
+    const matches = page.filter(
+      ({ event }) =>
+        event?.name &&
+        classifyHackathon(event.name, event.description ?? "").isHackathon,
+    ).length;
+
+    return matches >= this.splitThreshold;
+  }
+
+  /**
+   * Splits an area through the median event of its page, so dense places
+   * (London, Berlin) end up shared between both halves instead of one half
+   * being mostly empty sea.
+   */
+  private splitBounds(
+    bounds: LumaBounds,
+    page: LumaEventEntry[],
+  ): LumaBounds[] {
+    const points = page
+      .map(({ event }) => event.coordinate)
+      .filter(
+        (point): point is { latitude: number; longitude: number } =>
+          typeof point?.latitude === "number" &&
+          typeof point?.longitude === "number",
+      );
+
+    if (points.length === 0) {
+      return [];
+    }
+
+    const latitudes = points.map((p) => p.latitude).sort((a, b) => a - b);
+    const longitudes = points.map((p) => p.longitude).sort((a, b) => a - b);
+    const middle = Math.floor(points.length / 2);
+    const latitudeSpan = latitudes[latitudes.length - 1] - latitudes[0];
+    // A degree of longitude is roughly 0.6 of a degree of latitude at
+    // Europe's latitudes.
+    const longitudeSpan =
+      (longitudes[longitudes.length - 1] - longitudes[0]) * 0.6;
+
+    if (longitudeSpan > latitudeSpan) {
+      const cut = longitudes[middle];
+      // An event stacked exactly on the edge cannot be separated further.
+      return cut <= bounds.west || cut >= bounds.east
+        ? []
+        : [
+            { ...bounds, east: cut },
+            { ...bounds, west: cut },
+          ];
+    }
+
+    const cut = latitudes[middle];
+    return cut <= bounds.south || cut >= bounds.north
+      ? []
+      : [
+          { ...bounds, north: cut },
+          { ...bounds, south: cut },
+        ];
+  }
+
+  private async fetchArea(bounds: LumaBounds): Promise<LumaEventEntry[]> {
+    const params = new URLSearchParams({
+      query: this.query,
+      south: bounds.south.toString(),
+      north: bounds.north.toString(),
+      west: bounds.west.toString(),
+      east: bounds.east.toString(),
+      pagination_limit: this.paginationLimit.toString(),
+    });
+
+    // Default timeout/retries of fetchWithRetry: Luma's endpoint is
+    // occasionally flaky, and one bad request must not block the pipeline
+    // (see issue #30).
+    const response = await fetchWithRetry(`${this.apiUrl}?${params}`, {
+      headers: {
+        Accept: "*/*",
+        "User-Agent": "Mozilla/5.0",
+        "x-luma-client-type": "luma-web",
+        "x-luma-timezone": "Europe/Rome",
+      },
+    });
+
+    if (!response.ok) {
+      const body = await response.text().catch(() => "");
+
+      throw new Error(
+        `Luma API HTTP ${response.status}${body ? `: ${body}` : ""}`,
+      );
+    }
+
+    const data: LumaApiResponse = await response.json();
+
+    return Array.isArray(data.entries) ? data.entries : [];
   }
 
   /**
@@ -520,6 +519,7 @@ export class LumaParser extends BaseParser {
         ),
         date_start: dates.start,
         date_end: dates.end,
+        ...this.publicCoordinates(event),
         topics: this.extractTopics(event.name, event.description),
         url: `https://luma.com/${event.url}`,
         source: "luma",
@@ -528,6 +528,22 @@ export class LumaParser extends BaseParser {
       console.error("Error mapping Luma event:", error);
       return null;
     }
+  }
+
+  /**
+   * Luma already sends the exact coordinates of a public address, which
+   * saves a paid geocoding call and is more precise than a city centre.
+   */
+  private publicCoordinates(
+    event: LumaEvent,
+  ): Pick<ParsedHackathon, "latitude" | "longitude"> {
+    const { latitude, longitude } = event.coordinate ?? {};
+
+    return event.geo_address_visibility === "public" &&
+      typeof latitude === "number" &&
+      typeof longitude === "number"
+      ? { latitude, longitude }
+      : {};
   }
 
   /**
@@ -566,8 +582,7 @@ export class LumaParser extends BaseParser {
   }
 
   /**
-   * Collapses duplicate events returned across Luma's multiple slug queries
-   * (e.g. the same hackathon tagged both "tech" and "ai"). Previously an
+   * Collapses the same event published under two Luma URLs. Previously an
    * exact `name + full ISO timestamp` key (case-sensitive) — replaced with
    * the shared normalized-URL + fuzzy-title-aware matcher (see issue #22)
    * so minor formatting differences (URL tracking params, casing) don't

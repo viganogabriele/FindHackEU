@@ -27,7 +27,10 @@ export const strongHackathonPatterns: RegExp[] = [
   /\bcodefests?\b/,
   // "hackathon" is a loanword used as-is in Italian, French and German,
   // often combined with a language-specific prefix/suffix.
-  /\bhackaton\b/, // common misspelling seen across all locales
+  /\bhackatons?\b/, // common misspelling seen across all locales
+  // Same format under another name.
+  /\b(data|idea|code)[\s-]*thons?\b/,
+  /\bgame[\s-]*jams?\b/,
   // Italian
   /\bmaratona\s+di\s+programmazione\b/,
   // French
@@ -35,6 +38,22 @@ export const strongHackathonPatterns: RegExp[] = [
   // German
   /\bprogrammier(marathon|wettbewerb)\b/,
   /\bki[\s-]*hackathon\b/, // "KI-Hackathon" (KI = Künstliche Intelligenz)
+];
+
+/**
+ * "Hack" as the name of an event: "Hack the Gap", "BloomHack 2027",
+ * "Winter Hack Night". Matched only after `figurativeHackPatterns` has been
+ * removed from the title. "Hackers"/"hacker" deliberately don't match - they
+ * usually name an audience or a meetup.
+ */
+export const hackNamePatterns: RegExp[] = [/\b[a-z0-9]*hacks?\b/];
+
+/** "Hack" in the sense of a shortcut or trick, not of building something. */
+export const figurativeHackPatterns: RegExp[] = [
+  /\b(growth|life|bio|productivity|travel|career|mind|brain|sleep|marketing|sales|seo|money)[\s-]*hacks?\b/g,
+  /\bhacks?\s+(your|my|the)\s+(life|sleep|health|career|brain|mind|body|productivity|algorithm|job\s+market)\b/g,
+  /\bhack\s+house\b/g, // a residency/venue, not a hackathon
+  /\b(shack|whack)s?\b/g, // ordinary words that only end in "hack"
 ];
 
 /**
@@ -143,6 +162,15 @@ export const strongExclusionPatterns: RegExp[] = [
   /\bafter\s*party\b/,
   /\bcelebration\s+(party|event)\b/,
   /\bawards?\s+ceremony\b/,
+  // Side events and side registrations of a hackathon that is (or should be)
+  // listed on its own.
+  // Food and drinks named after a "+", "&", "with" or "and" are a perk of
+  // the event ("AI Hackathon + BBQ"), not a separate side event.
+  /(?<!(\+|&|\bwith|\band)\s*)\b(barbecue|bbq|happy\s+hour)\b/,
+  /\binfo(rmation)?\s+(session|night|evening)\b/,
+  /\bopening\s+(event|ceremony)\b/,
+  /\bscreening\s+(and|&)\s+party\b/,
+  /^[[(](mentors?|jury|judges?|volunteers?|sponsors?)\b/,
   // Italian
   /\bcerimonia\s+di\s+premiazione\b/,
   /\bfesta\s+dei\s+vincitori\b/,

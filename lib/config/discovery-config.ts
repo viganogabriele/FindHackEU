@@ -14,12 +14,12 @@
  * How many days into the future (from "now") a discovered event is allowed
  * to start before it's discarded as out of the discovery window.
  *
- * Default: 180 days (~6 months). This is a pragmatic default, not a proven
- * optimum — adjust here if coverage data (see issue #31) suggests a
- * different horizon is warranted. Configurable via the `MAX_FUTURE_DAYS`
+ * Default: 365 days. It was 180, which hid events that were already
+ * announced with a confirmed date (two ETHGlobal events on 2026-12-22) from
+ * exactly the visitors who plan travel early. Configurable via the `MAX_FUTURE_DAYS`
  * environment variable for local experimentation without a code change.
  */
-const DEFAULT_MAX_FUTURE_DAYS = 180;
+const DEFAULT_MAX_FUTURE_DAYS = 365;
 
 function resolveMaxFutureDays(): number {
   const raw = process.env.MAX_FUTURE_DAYS;

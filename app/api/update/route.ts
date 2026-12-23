@@ -22,6 +22,7 @@ import { TwitterBot } from "@/lib/bots/twitter-bot";
 import { LocationEnhancementService } from "@/lib/services/location-enhancement-service";
 import { MemoryOptimizer } from "@/lib/utils/memory-optimizer";
 import { checkUpdateCooldown } from "@/lib/services/update-cooldown";
+import { initialModerationState } from "@/lib/services/publication-gate";
 import { getSourceUpdateFields } from "@/lib/services/hackathon-source-sync";
 import {
   preservePreviewImageUrl,
@@ -230,12 +231,18 @@ export async function POST(request: Request) {
     // ---------------------------------------------------------
     const parsedHackathons: ParsedHackathon[] = [];
 
-    for (const provider of providers) {
+    // In parallel: every provider talks to a different host and paces its own
+    // requests, and running them one after another used up a large part of the
+    // function's 300-second limit. Results are merged in the order of
+    // `providers`, because dedup keeps the first copy of an event it sees.
+    const parseProvider = async (
+      provider: Provider,
+    ): Promise<ParsedHackathon[]> => {
       if (!provider.enabled) {
         console.log(
           `${provider.name} parser disabled: source is currently unavailable server-side`,
         );
-        continue;
+        return [];
       }
 
       try {
@@ -255,11 +262,11 @@ export async function POST(request: Request) {
           sourceResults[provider.name].error = result.errors.join("; ");
         }
 
-        parsedHackathons.push(...result.hackathons);
-
         console.log(
           `Parsed ${result.count} hackathons from ${provider.name} (status: ${result.status})`,
         );
+
+        return result.hackathons;
       } catch (error) {
         sourceResults[provider.name].success = false;
         sourceResults[provider.name].status = "failed";
@@ -270,7 +277,13 @@ export async function POST(request: Request) {
 
         console.error(`${provider.name} parser failed:`, error);
         Sentry.captureException(error);
+
+        return [];
       }
+    };
+
+    for (const hackathons of await Promise.all(providers.map(parseProvider))) {
+      parsedHackathons.push(...hackathons);
     }
 
     console.log(`Total parsed ${parsedHackathons.length} hackathons`);
@@ -531,6 +544,7 @@ export async function POST(request: Request) {
               source: hackathon.source,
               notified: testMode,
               is_new: true,
+              moderation_state: initialModerationState(hackathon),
             });
             continue;
           }
@@ -645,16 +659,32 @@ export async function POST(request: Request) {
             .select();
 
           if (error) {
-            throw error;
-          }
+            // A batch insert is all-or-nothing, so one row the database
+            // rejects would cost every other new event of the day. Retry one
+            // by one and report only the rows that really fail.
+            console.error("Batch insert failed, retrying row by row:", error);
 
-          if (inserted) {
+            for (const row of hackathonsToInsert) {
+              const { data: single, error: rowError } = await supabaseAdmin
+                .from("hackathons")
+                // @ts-expect-error - Supabase generated types may not include insert shape
+                .insert(row)
+                .select();
+
+              if (rowError) {
+                console.error(`Error inserting ${row.url}:`, rowError);
+                updateErrors.push(`insert ${row.url}: ${rowError.message}`);
+              } else if (single) {
+                newHackathons.push(...single);
+              }
+            }
+          } else if (inserted) {
             newHackathons.push(...inserted);
-
-            console.log(
-              `Successfully inserted ${inserted.length} new hackathons`,
-            );
           }
+
+          console.log(
+            `Successfully inserted ${newHackathons.length}/${hackathonsToInsert.length} new hackathons`,
+          );
         } else {
           console.log("No new hackathons to insert");
         }
@@ -771,20 +801,27 @@ export async function POST(request: Request) {
     const notificationErrors: string[] = [];
     let notificationsSent = false;
 
-    if (newHackathons.length > 0 && !insertionError && !testMode) {
+    // Rows waiting for review are not public yet, so nobody should be told
+    // about them.
+    const announcedHackathons = newHackathons.filter(
+      (hackathon) => hackathon.moderation_state === "approved",
+    );
+
+    if (announcedHackathons.length > 0 && !insertionError && !testMode) {
       const notifiers: Array<{ platform: string; send: () => Promise<void> }> =
         [];
 
       if (process.env.DISCORD_WEBHOOK_URL) {
         notifiers.push({
           platform: "Discord",
-          send: () => new DiscordBot().notifyNewHackathons(newHackathons),
+          send: () => new DiscordBot().notifyNewHackathons(announcedHackathons),
         });
       }
       if (process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHANNEL_ID) {
         notifiers.push({
           platform: "Telegram",
-          send: () => new TelegramBot().notifyNewHackathons(newHackathons),
+          send: () =>
+            new TelegramBot().notifyNewHackathons(announcedHackathons),
         });
       }
       if (
@@ -795,7 +832,7 @@ export async function POST(request: Request) {
       ) {
         notifiers.push({
           platform: "Twitter",
-          send: () => new TwitterBot().notifyNewHackathons(newHackathons),
+          send: () => new TwitterBot().notifyNewHackathons(announcedHackathons),
         });
       }
 
@@ -825,7 +862,7 @@ export async function POST(request: Request) {
             .update({ notified: true })
             .in(
               "id",
-              newHackathons.map((hackathon) => hackathon.id),
+              announcedHackathons.map((hackathon) => hackathon.id),
             );
 
           if (error) {
